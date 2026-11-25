@@ -2828,6 +2828,28 @@ final class WorkflowEnforcementTest extends TestCase
         ]);
     }
 
+    public function test_cultural_arts_head_cannot_fulfill_grade_requests(): void
+    {
+        $director = User::factory()->create(['role' => 'director', 'talent_group' => 'glee-club']);
+        $cultural = User::factory()->create(['role' => 'cultural_arts_head']);
+        $scholar = User::factory()->create([
+            'role' => 'scholar',
+            'talent_group' => 'glee-club',
+            'student_id' => 'STU-CAH-FULFILL',
+        ]);
+
+        Sanctum::actingAs($director);
+        $gradeRequestId = $this->postJson('/api/v1/scholarship/grade-requests', [
+            'semester' => '1st',
+            'year' => 2026,
+            'scholar_ids' => [$scholar->id],
+        ])->assertCreated()->json('data.id');
+
+        Sanctum::actingAs($cultural);
+        $this->patchJson('/api/v1/scholarship/grade-requests/' . $gradeRequestId . '/fulfill', [])
+            ->assertForbidden();
+    }
+
     public function test_grade_requests_are_visible_only_within_the_requesting_talent_group(): void
     {
         $requestingDirector = User::factory()->create([

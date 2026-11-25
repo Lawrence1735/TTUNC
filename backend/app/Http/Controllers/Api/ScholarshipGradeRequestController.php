@@ -134,9 +134,9 @@ final class ScholarshipGradeRequestController extends Controller
 
         if ($gradeRequest->wasRecentlyCreated) {
             $this->notifications->notifyRoles(
-                ['ssfgo', 'cultural_arts_head'],
+                ['ssfgo'],
                 'Scholarship grades requested',
-                $talentGroup . ' requested Registrar grades for ' . $data['semester'] . ' ' . $data['year'] . '.',
+                $talentGroup . ' requested grades for ' . $data['semester'] . ' ' . $data['year'] . '.',
                 'request',
                 (string) $gradeRequest->id,
                 '/dashboard?view=scholarship',
@@ -152,8 +152,8 @@ final class ScholarshipGradeRequestController extends Controller
     public function fulfill(Request $request, ScholarshipGradeRequest $gradeRequest): JsonResponse
     {
         $actor = $request->user();
-        if (! in_array((string) $actor->role, ['ssfgo', 'cultural_arts_head'], true)) {
-            return response()->json(['message' => 'Only SSFGO, Cultural Arts head or Registrar can fulfill grade requests.'], Response::HTTP_FORBIDDEN);
+        if ((string) $actor->role !== 'ssfgo') {
+            return response()->json(['message' => 'Only SSFGO can fulfill grade requests.'], Response::HTTP_FORBIDDEN);
         }
 
         if ($gradeRequest->status === 'fulfilled') {

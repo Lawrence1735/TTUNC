@@ -55,7 +55,7 @@ Route::prefix('v1')->group(function (): void {
 
         Route::get('/academic-terms/current', [AcademicTermController::class, 'show']);
         Route::put('/academic-terms/current', [AcademicTermController::class, 'setCurrent'])
-            ->middleware('role:ssfgo,cultural_arts_head');
+            ->middleware('role:ssfgo');
 
         // ── Dashboard ─────────────────────────────────────────────────────────
         Route::get(
@@ -192,7 +192,7 @@ Route::prefix('v1')->group(function (): void {
             Route::post('/grade-requests', [ScholarshipGradeRequestController::class, 'store'])
                 ->middleware('role:director');
             Route::patch('/grade-requests/{gradeRequest}/fulfill', [ScholarshipGradeRequestController::class, 'fulfill'])
-                ->middleware('role:ssfgo,cultural_arts_head');
+                ->middleware('role:ssfgo');
             Route::get('/renewal-reports', [ScholarshipRenewalReportController::class, 'index'])
                 ->middleware('role:director,ssfgo,cultural_arts_head');
             Route::post('/renewal-reports', [ScholarshipRenewalReportController::class, 'store'])
