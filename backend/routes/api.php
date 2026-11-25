@@ -51,7 +51,7 @@ Route::prefix('v1')->group(function (): void {
 
         Route::get('/academic-records', [AcademicRecordController::class, 'index']);
         Route::post('/academic-records/import', [AcademicRecordController::class, 'import'])
-            ->middleware('role:registrar,ssfgo');
+            ->middleware('role:ssfgo');
 
         Route::get('/academic-terms/current', [AcademicTermController::class, 'show']);
         Route::put('/academic-terms/current', [AcademicTermController::class, 'setCurrent'])
@@ -188,11 +188,11 @@ Route::prefix('v1')->group(function (): void {
                 ->whereNumber('index')
                 ->name('scholarship.renewals.document.download');
             Route::get('/grade-requests', [ScholarshipGradeRequestController::class, 'index'])
-                ->middleware('role:director,ssfgo,cultural_arts_head,registrar');
+                ->middleware('role:director,ssfgo,cultural_arts_head');
             Route::post('/grade-requests', [ScholarshipGradeRequestController::class, 'store'])
                 ->middleware('role:director');
             Route::patch('/grade-requests/{gradeRequest}/fulfill', [ScholarshipGradeRequestController::class, 'fulfill'])
-                ->middleware('role:ssfgo,cultural_arts_head,registrar');
+                ->middleware('role:ssfgo,cultural_arts_head');
             Route::get('/renewal-reports', [ScholarshipRenewalReportController::class, 'index'])
                 ->middleware('role:director,ssfgo,cultural_arts_head');
             Route::post('/renewal-reports', [ScholarshipRenewalReportController::class, 'store'])

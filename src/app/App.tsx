@@ -22,7 +22,6 @@ const MemberProfileDashboard = lazy(() => import("./components/MemberProfileDash
 const EngagementDashboard = lazy(() => import("./components/EngagementDashboard").then(module => ({ default: module.EngagementDashboard })));
 const ScholarshipDashboard = lazy(() => import("./components/ScholarshipDashboard").then(module => ({ default: module.ScholarshipDashboard })));
 const AdminDashboard = lazy(() => import("./components/AdminDashboard").then(module => ({ default: module.AdminDashboard })));
-const RegistrarDashboard = lazy(() => import("./components/RegistrarDashboard").then(module => ({ default: module.RegistrarDashboard })));
 const DirectorDashboard = lazy(() => import("./components/DirectorDashboardEnhanced").then(module => ({ default: module.DirectorDashboardEnhanced })));
 const Settings = lazy(() => import("./components/Settings").then(module => ({ default: module.Settings })));
 
@@ -31,9 +30,6 @@ const preloadDashboardBundle = (role: AuthUser['role'], trainingStatus?: AuthUse
     case 'ssfgo':
     case 'cultural_arts_head':
       void import('./components/AdminDashboard');
-      break;
-    case 'registrar':
-      void import('./components/RegistrarDashboard');
       break;
     case 'director':
       void import('./components/DirectorDashboardEnhanced');
@@ -200,7 +196,7 @@ export interface User {
   /** "Name, Suffix" when a suffix is set, otherwise the name. */
   display_name?: string;
   email: string;
-  role: "student" | "trainee" | "scholar" | "ssfgo" | "cultural_arts_head" | "director" | "registrar";
+  role: "student" | "trainee" | "scholar" | "ssfgo" | "cultural_arts_head" | "director";
   isActive?: boolean;
   memberStatus?: "active" | "inactive" | "dropped" | "graduated";
   traineeId?: string;
@@ -1953,13 +1949,6 @@ function AppContent() {
                     }
                   }}
                 />
-              </Suspense>
-            );
-
-          case "registrar":
-            return (
-              <Suspense fallback={<DashboardLoader />}>
-                <RegistrarDashboard user={userAsComponentUser} onLogout={handleLogout} />
               </Suspense>
             );
 

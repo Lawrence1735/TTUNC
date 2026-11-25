@@ -4,6 +4,7 @@
  */
 
 import { isAxiosError } from 'axios';
+import type { OfficialRole } from '../constants/roles';
 import { api, setToken, clearToken, getToken } from './api';
 import { normalizePersonName } from '../utils/nameNormalization';
 
@@ -19,7 +20,7 @@ export interface AuthUser {
   /** "Name, Suffix" when a suffix is set, otherwise the name. */
   display_name?: string;
   email: string;
-  role: 'ssfgo' | 'cultural_arts_head' | 'director' | 'scholar' | 'student' | 'trainee' | 'registrar';
+  role: OfficialRole | 'student';
   talent_group?: string | null;
   /** Groups a director may switch to (from the server). */
   talent_groups?: string[];
@@ -128,7 +129,7 @@ export interface PositionTurnoverResponse {
 
 export interface ForgotPasswordPayload {
   email: string;
-  role?: 'ssfgo' | 'cultural_arts_head' | 'director' | 'scholar' | 'trainee' | 'student' | 'registrar';
+  role?: OfficialRole | 'student';
 }
 
 export interface ResetPasswordPayload {

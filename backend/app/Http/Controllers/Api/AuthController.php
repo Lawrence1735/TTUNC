@@ -17,6 +17,7 @@ use App\Models\ScholarshipContract;
 use App\Models\Trainee;
 use App\Models\User;
 use App\Services\MemberAccessPolicy;
+use App\Support\Roles;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\JsonResponse;
@@ -50,7 +51,7 @@ final class AuthController extends Controller
         $data = $request->validate([
             'name'                           => ['required', 'string', 'max:255'],
             'email'                          => ['required', 'email', 'max:255', 'unique:users,email'],
-            'role'                           => ['required', 'in:scholar,student,trainee,director,ssfgo,cultural_arts_head,registrar'],
+            'role'                           => ['required', Roles::assignableRule()],
             'talent_group'                   => ['nullable', 'string', 'max:100'],
             'student_id'                     => ['nullable', 'string', 'max:50'],
             'phone'                          => ['nullable', 'string', 'max:50'],
@@ -92,7 +93,7 @@ final class AuthController extends Controller
             $data['talent_group'] = $actor->talent_group;
         }
 
-        if (empty($data['talent_group']) && $data['role'] !== 'registrar') {
+        if (empty($data['talent_group'])) {
             return response()->json([
                 'message' => 'talent_group is required when adding a member directly.',
             ], 422);
@@ -176,7 +177,7 @@ final class AuthController extends Controller
     {
         $data = $request->validate([
             'email' => ['required', 'email'],
-            'role'  => ['nullable', 'in:ssfgo,cultural_arts_head,director,scholar,student,trainee,registrar'],
+            'role'  => ['nullable', Roles::assignableRule()],
         ]);
 
         $user = User::query()->where('email', $data['email'])->first();
@@ -500,7 +501,7 @@ final class AuthController extends Controller
         $request->validate([
             'email'    => ['required', 'email'],
             'password' => ['required', 'string'],
-            'role'     => ['nullable', 'in:ssfgo,cultural_arts_head,director,scholar,student,trainee,registrar'],
+            'role'     => ['nullable', Roles::assignableRule()],
         ]);
 
         $user = User::where('email', $request->email)->first();

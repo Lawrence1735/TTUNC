@@ -86,7 +86,7 @@ const TALENT_GROUP_TABS = [
 const promotionGroupSlug = (promotion: any): string | undefined => promotion.user?.talentGroup?.slug ?? promotion.user?.talent_group?.slug;
 
 interface ScholarshipRenewalReportsPanelProps {
-  role: 'director' | 'ssfgo' | 'cultural_arts_head' | 'registrar';
+  role: 'director' | 'ssfgo' | 'cultural_arts_head';
   scholars?: any[];
   evaluations?: any[];
   onDataChanged?: () => void;
@@ -185,7 +185,7 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
       const currentTermRequested = requestRows.some((gradeRequest) => (
         gradeRequest.semester === requestSemester && Number(gradeRequest.year) === requestYear
       ));
-      if (role !== 'registrar' && requestRows.length > 0 && (role === 'director' || !currentTermRequested)) {
+      if (requestRows.length > 0 && (role === 'director' || !currentTermRequested)) {
         const latest = requestRows.reduce((a, b) => (new Date(b.requested_at) > new Date(a.requested_at) ? b : a));
         setTerm({ semester: latest.semester, year: latest.year });
       }
@@ -193,15 +193,13 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
       setIsLoading(false);
 
       const backgroundLoads: Promise<void>[] = [];
-      if (role !== 'registrar') {
-        backgroundLoads.push(
-          api.get<any>('scholarship/renewal-reports')
-            .then((reportsResponse) => {
-              const reportRows = Array.isArray(reportsResponse.data?.data) ? reportsResponse.data.data : [];
-              setReports(reportRows);
-            }),
-        );
-      }
+      backgroundLoads.push(
+        api.get<any>('scholarship/renewal-reports')
+          .then((reportsResponse) => {
+            const reportRows = Array.isArray(reportsResponse.data?.data) ? reportsResponse.data.data : [];
+            setReports(reportRows);
+          }),
+      );
       if (isAdminLikeRole(role) || role === 'director') {
         backgroundLoads.push(
           api.get<any>('scholarship/promotions')
@@ -210,21 +208,19 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
             }),
         );
       }
-      if (role !== 'registrar') {
-        backgroundLoads.push(
-          api.get<any>('academic-records')
-            .then((recordsResponse) => {
-              const recordRows = Array.isArray(recordsResponse.data?.data) ? recordsResponse.data.data : [];
-              setAcademicRecords(recordRows);
-            }),
-        );
-        backgroundLoads.push(
-          api.get<any>('scholarship/contracts')
-            .then((contractsResponse) => {
-              setContracts(Array.isArray(contractsResponse.data?.data) ? contractsResponse.data.data : []);
-            }),
-        );
-      }
+      backgroundLoads.push(
+        api.get<any>('academic-records')
+          .then((recordsResponse) => {
+            const recordRows = Array.isArray(recordsResponse.data?.data) ? recordsResponse.data.data : [];
+            setAcademicRecords(recordRows);
+          }),
+      );
+      backgroundLoads.push(
+        api.get<any>('scholarship/contracts')
+          .then((contractsResponse) => {
+            setContracts(Array.isArray(contractsResponse.data?.data) ? contractsResponse.data.data : []);
+          }),
+      );
       void Promise.allSettled(backgroundLoads);
     } catch (error: any) {
       toast.error(error?.response?.data?.message || 'Failed to load scholarship renewal reports.');
@@ -585,18 +581,14 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
   })();
 
   if (isLoading) {
-    const loadingTitle = role === 'registrar'
-      ? 'Director Grade Requests'
-      : (isAdminLikeRole(role) || role === 'director')
+    const loadingTitle = isAdminLikeRole(role) || role === 'director'
       ? 'Scholarship and Evaluation Management'
       : 'Scholarship Renewal Reports';
     const loadingDescription = role === 'director'
       ? 'Review trainees promoted to scholars, then select a term, request grades from SSFGO, and review each scholar\'s eligibility result.'
-      : role === 'registrar'
-      ? 'Import the requested term records, then mark each grade request fulfilled.'
       : isAdminLikeRole(role)
       ? 'Review trainees promoted to scholars and each scholar\'s renewal eligibility result.'
-      : 'Upload the registrar\'s grade CSV for each request, then mark it supplied.';
+      : 'Review your scholarship renewal reports.';
 
     return (
       <Card className="border-[#e0e0e0] shadow-sm">
@@ -625,20 +617,16 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-[#7A1E1E]">
           <FileText className="h-5 w-5" />
-          {role === 'registrar'
-            ? 'Director Grade Requests'
-            : (isAdminLikeRole(role) || role === 'director')
+          {isAdminLikeRole(role) || role === 'director'
             ? 'Scholarship and Evaluation Management'
             : 'Scholarship Renewal Reports'}
         </CardTitle>
         <CardDescription>
           {role === 'director'
             ? 'Review trainees promoted to scholars, then select a term, request grades from SSFGO, and review each scholar\'s eligibility result.'
-            : role === 'registrar'
-            ? 'Import the requested term records, then mark each grade request fulfilled.'
             : isAdminLikeRole(role)
             ? 'Review trainees promoted to scholars and each scholar\'s renewal eligibility result.'
-            : 'Upload the registrar\'s grade CSV for each request, then mark it supplied.'}
+            : 'Review your scholarship renewal reports.'}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -1149,8 +1137,6 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
           </section>
         )}
 
-        {role !== 'registrar' && (
-          <>
         {role !== 'director' && role !== 'ssfgo' && !isLoading && pendingGroups.length > 0 && (
           <section className="space-y-3 pb-4" aria-label="Pending renewal groups">
             <h3 className="text-sm font-semibold text-[#1A1A1A]">Pending renewals</h3>
@@ -1170,9 +1156,6 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
               ))}
             </div>
           </section>
-        )}
-
-          </>
         )}
       </CardContent>
       <ScholarshipDetailDrawer

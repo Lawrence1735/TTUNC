@@ -415,6 +415,22 @@ final class TalentGroupAssignmentTest extends TestCase
         $this->assertNull(User::query()->where('email', 'scholar@example.test')->value('suffix'));
     }
 
+    public function test_registrar_role_is_no_longer_assignable(): void
+    {
+        Sanctum::actingAs($this->makeUser('ssfgo', null));
+
+        $this->postJson('/api/v1/users', [
+            'name' => 'Legacy Registrar',
+            'email' => 'legacy-registrar@example.test',
+            'role' => 'registrar',
+            'talent_group' => 'dance-club',
+            'password' => 'new-password-123',
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('role');
+
+        $this->assertDatabaseMissing('users', ['email' => 'legacy-registrar@example.test']);
+    }
+
     public function test_turnover_new_holder_keeps_the_suffix(): void
     {
         $ssfgo = $this->makeUser('ssfgo', null);
