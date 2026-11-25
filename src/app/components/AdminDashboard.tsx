@@ -877,9 +877,11 @@ export function AdminDashboard({
                     key={key}
                     label={label}
                     value={count}
+                    active={groupFilter === key}
                     onClick={() => {
-                      setGroupFilter(key);
-                      toast.info(`${count} scholars in ${label}`);
+                      const nextGroup = groupFilter === key ? 'all' : key;
+                      setGroupFilter(nextGroup);
+                      document.getElementById('scholars-list-heading')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     }}
                   />
                 );

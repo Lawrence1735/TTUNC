@@ -638,13 +638,17 @@ export function DirectorMemberProfileTab({
               <DashboardQuickStatCard
                 label="Active Scholars"
                 value={activeScholars}
-                onClick={() => setStatusFilter('active')}
+                active={statusFilter === 'active'}
+                onClick={() => setStatusFilter(statusFilter === 'active' ? 'all' : 'active')}
               />
 
               <DashboardQuickStatCard
                 label="Scholar Renewal Rate"
                 value={`${renewalRate}%`}
-                onClick={() => setStatusFilter('all')}
+                onClick={() => {
+                  setStatusFilter('all');
+                  document.getElementById('scholar-directory')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
               />
 
               {!isDanceClub && (
@@ -664,7 +668,7 @@ export function DirectorMemberProfileTab({
             </div>
 
             {/* Merged Scholar Directory & Evaluation */}
-            <Card className="border-[1.6px] border-[#e0e0e0] shadow-md">
+            <Card id="scholar-directory" className="border-[1.6px] border-[#e0e0e0] shadow-md">
               <CardHeader>
                 <div className="flex items-center justify-between">
                   <div>

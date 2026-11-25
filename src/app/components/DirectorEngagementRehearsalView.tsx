@@ -951,12 +951,14 @@ export function DirectorEngagementRehearsalView({
             <DashboardQuickStatCard
               label="Pending Director Decisions"
               value={adminForDirectorApproval.length}
+              active={engagementViewTab === 'approval-queues'}
               onClick={() => setEngagementViewTab('approval-queues')}
             />
 
             <DashboardQuickStatCard
               label="Accepted Engagements"
               value={acceptedEngagements.length}
+              active={engagementViewTab === 'accepted-list'}
               onClick={() => setEngagementViewTab('accepted-list')}
             />
 
@@ -1540,6 +1542,7 @@ export function DirectorEngagementRehearsalView({
             <DashboardQuickStatCard
               label="Upcoming Rehearsals"
               value={upcomingRehearsals.length}
+              active={rehearsalViewTab === 'upcoming'}
               onClick={() => setRehearsalViewTab('upcoming')}
             />
           </div>
