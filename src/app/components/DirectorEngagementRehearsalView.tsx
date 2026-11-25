@@ -260,6 +260,7 @@ export function DirectorEngagementRehearsalView({
         contactPhone: e.contact_phone ?? '',
         status: rawStatus === 'pending_director_approval' ? 'pending' : rawStatus,
         rawStatus,
+        availabilityConflict: e.availability_conflict ?? null,
         requesterName: e.contact_person ?? '',
         requesterOrg: e.organization_name ?? '',
         createdBy: e.created_by ?? '',
@@ -1061,7 +1062,20 @@ export function DirectorEngagementRehearsalView({
                               </div>
                             )}
 
-                            <div className="flex gap-2 mt-4">
+                            <div
+                              role="status"
+                              className={`mt-4 flex items-start gap-2 rounded-md border p-2 text-xs ${engagement.availabilityConflict ? 'border-red-200 bg-red-50 text-red-700' : 'border-green-200 bg-green-50 text-green-700'}`}
+                            >
+                              {engagement.availabilityConflict
+                                ? <AlertCircle className="w-4 h-4 mt-px shrink-0" aria-hidden="true" />
+                                : <CheckCircle className="w-4 h-4 mt-px shrink-0" aria-hidden="true" />}
+                              <span>
+                                {engagement.availabilityConflict
+                                  ? `Schedule conflict: ${engagement.availabilityConflict}`
+                                  : 'Availability clear: no scholar or venue conflicts.'}
+                              </span>
+                            </div>
+                            <div className="flex gap-2 mt-2">
                               <Button
                                 size="sm"
                                 onClick={() => {

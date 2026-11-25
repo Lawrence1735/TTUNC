@@ -688,6 +688,7 @@ export function AdminDashboard({
       groups: e.talent_groups ?? [],
       description: e.description ?? '',
       status: e.status === 'scheduled' ? 'upcoming' : (e.status ?? 'upcoming'),
+      availabilityConflict: e.availability_conflict ?? null,
       attachment: Array.isArray(e.attachments) && e.attachments.length > 0
         ? (typeof e.attachments[0] === 'string'
           ? String(e.attachments[0]).split('/').pop() || String(e.attachments[0])
@@ -1726,6 +1727,20 @@ export function AdminDashboard({
                                         <span className="text-sm text-[#6C757D]">None</span>
                                       )}
                                     </div>
+                                  </div>
+
+                                  <div
+                                    role="status"
+                                    className={`mt-3 flex items-start gap-2 rounded-md border p-2 text-xs ${request.availabilityConflict ? 'border-red-200 bg-red-50 text-red-700' : 'border-green-200 bg-green-50 text-green-700'}`}
+                                  >
+                                    {request.availabilityConflict
+                                      ? <AlertCircle className="w-4 h-4 mt-px shrink-0" aria-hidden="true" />
+                                      : <CheckCircle className="w-4 h-4 mt-px shrink-0" aria-hidden="true" />}
+                                    <span>
+                                      {request.availabilityConflict
+                                        ? `Schedule conflict: ${request.availabilityConflict}`
+                                        : 'Availability clear: no scholar or venue conflicts.'}
+                                    </span>
                                   </div>
 
                                   <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3 text-sm text-[#6C757D]">

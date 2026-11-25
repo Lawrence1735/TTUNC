@@ -74,6 +74,9 @@ final class EngagementController extends Controller
         $role = (string) $request->user()->role;
         $engagements = $query->orderBy('date')->get()->map(function (Engagement $engagement) use ($hasExcusesTable, $role, $officialScholarDate) {
             $engagement->setAttribute('current_user_excuses', $hasExcusesTable ? $engagement->excuses->values() : collect());
+            if (in_array($role, ['director', 'ssfgo', 'cultural_arts_head'], true)) {
+                $engagement->setAttribute('availability_conflict', $this->pendingAvailabilityConflict($engagement));
+            }
             if ($role === 'scholar') {
                 $engagement->setAttribute('scholar_eligible_from', $officialScholarDate);
             }
@@ -928,8 +931,9 @@ final class EngagementController extends Controller
             if ($directorGroup === '') {
                 return response()->json(['message' => 'Your account is not assigned to a talent group.'], 422);
             }
-            $talentGroups = [$directorGroup];
-            $data['talent_groups'] = $talentGroups;
+            // Directors act on the engagement's existing groups (canDirectorAccess already checked their group is one of them).
+            $talentGroups = null;
+            unset($data['talent_groups']);
         }
         $assignedScholarIds = array_key_exists('assigned_scholars', $data)
             ? array_map('intval', $data['assigned_scholars'])
@@ -1200,6 +1204,25 @@ final class EngagementController extends Controller
             fn ($group): string => strtolower(str_replace('_', '-', trim((string) $group))),
             $engagementGroups,
         ), true);
+    }
+
+    /**
+     * Schedule conflict (scholar or venue overlap) for a request still awaiting approval, so the approver sees it before deciding.
+     */
+    private function pendingAvailabilityConflict(Engagement $engagement): ?string
+    {
+        if (! in_array((string) $engagement->status, ['pending_director_approval', 'pending_admin_approval'], true)) {
+            return null;
+        }
+
+        return $this->findScheduleConflict(
+            $engagement->only([
+                'date', 'time', 'end_time', 'venue', 'recurrence_frequency',
+                'recurrence_days', 'recurrence_until', 'recurrence_exceptions', 'status',
+            ]),
+            $engagement->assignedScholars->modelKeys(),
+            (int) $engagement->id,
+        );
     }
 
     private function canViewEngagement(Request $request, Engagement $engagement): bool
