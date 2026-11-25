@@ -854,7 +854,7 @@ export function DirectorMemberProfileTab({
               <CardHeader>
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
-                    <CardTitle>Inventory Management</CardTitle>
+                    <CardTitle className="text-[#880808]">Inventory Management</CardTitle>
                     <CardDescription>Manage inventory available to your talent group, assignments, and returns</CardDescription>
                   </div>
                   <div className="flex flex-wrap items-end gap-2">

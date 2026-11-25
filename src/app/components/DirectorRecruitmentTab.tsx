@@ -1,12 +1,21 @@
-﻿import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import { TabsContent } from "./ui/tabs";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
+import { Button } from "./ui/button";
+import { Label } from "./ui/label";
+import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
+import { CardTitle, CardDescription } from "./ui/card";
+import { ScrollArea } from "./ui/scroll-area";
 import {
   Search, ChevronLeft, ChevronRight, ChevronDown,
-  Check, X, AlertCircle, Calendar, MapPin, Send, User, Phone,
+  Check, X, Calendar, MapPin, Send, User, FileText,
 } from "lucide-react";
 import { toast } from "sonner";
 import { api as apiClient } from "../services/api";
 import { DashboardQuickStatCard } from "./ui/DashboardQuickStatCard";
+import { applicationClient } from "../../api/applicationClient";
+import trainingClient from "../../api/trainingClient";
+import { calculateAgeFromBirthdate } from "../utils/profileDates";
 
 interface DirectorRecruitmentTabProps {
   pendingApps?: number;
@@ -19,6 +28,26 @@ interface DirectorRecruitmentTabProps {
   handleApproveInterview?: (id: string) => void;
   handleRejectInterview?: (id: string) => void;
   onApprovalSuccess?: () => void | Promise<void>;
+  onOpenTraineeEvaluationFromCalendar?: (payload: { traineeId?: number; userId?: number; name?: string }) => void;
+  onOpenScholarRenewalFromCalendar?: (payload: { traineeId?: number; userId?: number; name?: string; term?: { semester: string; year: number } }) => void;
+}
+
+type CalendarCategory = 'interview' | 'trainee-final-evaluation' | 'member-renewal-evaluation';
+
+interface CalendarEventItem {
+  id: string;
+  category: CalendarCategory;
+  title: string;
+  date: string;
+  time: string;
+  venue: string;
+  notes?: string;
+  applicationId?: number;
+  applicationStatus?: string;
+  evaluated?: boolean;
+  traineeId?: number;
+  userId?: number;
+  renewalTerm?: { semester: string; year: number };
 }
 
 const TALENT_GROUP_LABELS: Record<string, string> = {
@@ -41,6 +70,35 @@ const STATUS_MAP: Record<string, { bg: string; text: string; border: string; lab
   disapproved:   { bg: "#FEF2F2", text: "#7F1D1D", border: "#FECACA", label: "Disapproved"   },
 };
 
+const INTERVIEW_RECOMMENDATION_LABELS: Record<string, string> = {
+  accepted: "Accepted",
+  accepted_probation: "Accepted with Probation",
+  waitlisted: "Waitlisted",
+  not_qualified: "Not Qualified",
+};
+
+type EvaluationDraft = {
+  sectionA: Record<string, number>;
+  sectionB: Record<string, number>;
+  sectionC: Record<string, number>;
+  recommendation: 'accepted' | 'accepted_probation' | 'waitlisted' | 'not_qualified' | '';
+  summaryNotes: string;
+};
+
+const evaluationDraftKey = (applicationId: number | string) => `evaluation-draft:${applicationId}`;
+
+// The global 44px button rule in accessibility.css would stretch the Radix radio (rendered as a button).
+const evaluationRadioClass = "!min-w-0 !min-h-0 !size-4 !inline-flex !border-2 !border-[#6B1D1D] !bg-white data-[state=checked]:!bg-[#6B1D1D] data-[state=checked]:!border-[#6B1D1D] [&_svg]:!fill-white [&_svg]:!text-white";
+
+const readEvaluationDraft = (applicationId: number | string): EvaluationDraft | null => {
+  try {
+    const raw = window.sessionStorage.getItem(evaluationDraftKey(applicationId));
+    return raw ? (JSON.parse(raw) as EvaluationDraft) : null;
+  } catch {
+    return null;
+  }
+};
+
 const hasValidInterviewSchedule = (app: any) => {
   const scheduledAt = app?.interview?.scheduled_at;
   if (!scheduledAt) return false;
@@ -49,12 +107,17 @@ const hasValidInterviewSchedule = (app: any) => {
 
 const normalizeApplicationStatus = (app: any) => {
   const appStatus = (app?.status || "pending").toLowerCase();
+  const approvedStates = ["approved", "accepted", "qualified"];
+  const rejectedStates = ["rejected", "disapproved", "not_qualified"];
+
+  if (approvedStates.includes(appStatus)) return "approved";
+  if (rejectedStates.includes(appStatus)) return "disapproved";
+
   if (appStatus === "not_scheduled") return "pending";
-  if (appStatus === "interview_scheduled" || appStatus === "scheduled") {
-    return hasValidInterviewSchedule(app) ? "scheduled" : "pending";
-  }
-  if (appStatus === "qualified" || appStatus === "accepted") return "approved";
-  if (appStatus === "rejected" || appStatus === "not_qualified") return "disapproved";
+  // Source of truth for interview state is the interview schedule itself.
+  // This handles legacy rows where status stayed "pending" despite having a schedule.
+  if (hasValidInterviewSchedule(app)) return "scheduled";
+  if (appStatus === "interview_scheduled" || appStatus === "scheduled") return "scheduled";
   return appStatus;
 };
 
@@ -102,11 +165,10 @@ const buildApprovalEmailTemplate = (app: any) => {
     `Dear ${applicantName},`,
     '',
     `Congratulations. We are pleased to inform you that your application to ${talentGroup} has been approved.`,
-    'Your trainee account has been created.',
-    'Your login credentials are below:',
-    'Email: {{email}}',
-    'Temporary Password: {{temporary_password}}',
-    'Please change your password immediately after your first login.',
+    'Your trainee account has been created. Your login credentials:',
+    '{{credentials_block}}',
+    'Password setup link: {{setup_link}}',
+    'This link expires in 60 minutes.',
     '',
     'Welcome to TalentTrackUNC.',
     '',
@@ -132,6 +194,35 @@ const buildRejectionEmailTemplate = (app: any, reason: string, feedback: string)
     'Regards,',
     'TalentTrackUNC Recruitment Team',
   ].filter(Boolean).join('\n');
+};
+
+const normalizeApiError = (error: any) => {
+  const responseData = error?.response?.data ?? error?.data;
+  const status = error?.response?.status ?? error?.status;
+  const errors = responseData?.errors ?? error?.errors;
+  const message =
+    responseData?.message ||
+    responseData?.error ||
+    error?.message ||
+    'Request failed';
+
+  return {
+    status,
+    data: responseData,
+    errors,
+    message,
+  };
+};
+
+const formatValidationErrors = (errors: unknown): string | null => {
+  if (!errors || typeof errors !== 'object') return null;
+
+  const entries = Object.entries(errors as Record<string, unknown>);
+  if (entries.length === 0) return null;
+
+  return entries
+    .map(([field, msgs]) => `${field}: ${Array.isArray(msgs) ? msgs.join(', ') : String(msgs)}`)
+    .join('\n');
 };
 
 function getDaysInMonth(y: number, m: number) { return new Date(y, m + 1, 0).getDate(); }
@@ -241,6 +332,7 @@ function ScheduleModal({ app, onClose, onConfirm, isLoading = false, isReschedul
     emailBody: "",
   });
   const [isLetterEdited, setIsLetterEdited] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   const generatedLetter = useMemo(
     () => buildScheduleEmailTemplate(app, form.date, form.time, form.venue, isReschedule),
@@ -257,6 +349,8 @@ function ScheduleModal({ app, onClose, onConfirm, isLoading = false, isReschedul
   const oldDateLabel = isReschedule && existingInterview?.scheduled_at
     ? new Date(existingInterview.scheduled_at).toLocaleString("en-PH", { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" })
     : null;
+  const isPastSchedule = !!form.date && !!form.time && new Date(`${form.date}T${form.time}:00`).getTime() <= Date.now();
+  const sendDisabled = !form.date || !form.time || isLoading || isPastSchedule;
   return (
     <Modal
       title={isReschedule ? "Reschedule Interview" : "Schedule Interview"}
@@ -266,20 +360,29 @@ function ScheduleModal({ app, onClose, onConfirm, isLoading = false, isReschedul
       footer={<>
         <CancelBtn onClick={onClose} />
         <button
-          onClick={() => { if (!isLoading) onConfirm(form); }}
-          disabled={!form.date || !form.time || isLoading}
+          onClick={() => { if (!sendDisabled) setConfirmOpen(true); }}
+          disabled={sendDisabled}
+
           style={{
             display: "flex", alignItems: "center", gap: 8,
             padding: "9px 20px", borderRadius: 8,
-            background: (!form.date || !form.time || isLoading) ? "#CBD5E1" : "#7A1E1E",
+            background: sendDisabled ? "#CBD5E1" : "#7A1E1E",
             border: "none", fontSize: 14, fontWeight: 600,
-            color: "#fff", cursor: (!form.date || !form.time || isLoading) ? "not-allowed" : "pointer",
+            color: "#fff", cursor: sendDisabled ? "not-allowed" : "pointer",
             transition: "background 0.15s",
           }}
         >
           <Send style={{ width: 14, height: 14 }} />
           {isLoading ? "Saving..." : isReschedule ? "Reschedule" : "Send Schedule"}
         </button>
+        <ConfirmDialog
+          open={confirmOpen}
+          title={isReschedule ? "Reschedule this interview?" : "Send this interview schedule?"}
+          description={`${getApplicantName(app)} will receive the ${isReschedule ? "new" : ""} interview date, time, and venue by email.`}
+          confirmLabel={isReschedule ? "Yes, Reschedule" : "Yes, Send"}
+          onCancel={() => setConfirmOpen(false)}
+          onConfirm={() => { setConfirmOpen(false); onConfirm(form); }}
+        />
       </>}
     >
       {oldDateLabel && (
@@ -295,6 +398,11 @@ function ScheduleModal({ app, onClose, onConfirm, isLoading = false, isReschedul
         <div>
           <label style={labelStyle}>Time <span style={{ color: "#DC2626" }}>*</span></label>
           <input type="time" value={form.time} onChange={set("time")} style={inputStyle} required aria-required="true" />
+          {isPastSchedule && (
+            <p role="alert" style={{ margin: "6px 0 0", fontSize: 12, color: "#DC2626" }}>
+              This date and time has already passed. Choose a later time.
+            </p>
+          )}
         </div>
         <div>
           <label style={labelStyle}>Venue</label>
@@ -338,10 +446,30 @@ function ScheduleModal({ app, onClose, onConfirm, isLoading = false, isReschedul
   );
 }
 
+function ConfirmDialog({
+  open, title, description, confirmLabel, onConfirm, onCancel,
+}: { open: boolean; title: string; description: string; confirmLabel: string; onConfirm: () => void; onCancel: () => void }) {
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next) onCancel(); }}>
+      <DialogContent className="max-w-sm z-[60]">
+        <DialogHeader>
+          <DialogTitle className="text-[#7A1E1E]">{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="outline" onClick={onCancel}>Go Back</Button>
+          <Button onClick={onConfirm} className="bg-[#7A1E1E] hover:bg-[#6A1919]">{confirmLabel}</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function ApproveModal({ app, onClose, onConfirm, isLoading = false }: { app: any; onClose: () => void; onConfirm: (data: { notes: string; emailSubject: string; emailBody: string }) => void; isLoading?: boolean }) {
   const [notes, setNotes] = useState("");
   const [emailSubject, setEmailSubject] = useState("Application Approved - TalentTrackUNC");
   const [emailBody, setEmailBody] = useState(() => buildApprovalEmailTemplate(app));
+  const [confirmOpen, setConfirmOpen] = useState(false);
   return (
     <Modal
       title="Approve Application"
@@ -351,7 +479,7 @@ function ApproveModal({ app, onClose, onConfirm, isLoading = false }: { app: any
       footer={<>
         <CancelBtn onClick={onClose} />
         <button
-          onClick={() => { if (!isLoading) onConfirm({ notes, emailSubject, emailBody }); }}
+          onClick={() => { if (!isLoading) setConfirmOpen(true); }}
           disabled={isLoading}
           style={{
             padding: "9px 20px", borderRadius: 8,
@@ -361,6 +489,14 @@ function ApproveModal({ app, onClose, onConfirm, isLoading = false }: { app: any
         >
           {isLoading ? "Approving..." : "Confirm Approval"}
         </button>
+        <ConfirmDialog
+          open={confirmOpen}
+          title="Approve this applicant?"
+          description={`${getApplicantName(app)} will be moved to the talent scholar roster and onboarding will be triggered.`}
+          confirmLabel="Yes, Approve"
+          onCancel={() => setConfirmOpen(false)}
+          onConfirm={() => { setConfirmOpen(false); onConfirm({ notes, emailSubject, emailBody }); }}
+        />
       </>}
     >
       <div style={{
@@ -406,6 +542,7 @@ function DenyModal({ app, onClose, onConfirm, isLoading = false }: { app: any; o
   const [emailSubject, setEmailSubject] = useState('Application Result - TalentTrackUNC');
   const [emailBody, setEmailBody] = useState(() => buildRejectionEmailTemplate(app, '', ''));
   const [isLetterEdited, setIsLetterEdited] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const feedbackLength = feedback.length;
   const isValidFeedback = feedbackLength >= 10;
 
@@ -431,7 +568,7 @@ function DenyModal({ app, onClose, onConfirm, isLoading = false }: { app: any; o
         <button
           onClick={() => {
             if (reason && isValidFeedback && !isLoading) {
-              onConfirm({ reason, feedback, emailSubject, emailBody });
+              setConfirmOpen(true);
             }
           }}
           disabled={!reason || !isValidFeedback || isLoading}
@@ -444,6 +581,14 @@ function DenyModal({ app, onClose, onConfirm, isLoading = false }: { app: any; o
         >
           {isLoading ? "Rejecting..." : "Confirm Rejection"}
         </button>
+        <ConfirmDialog
+          open={confirmOpen}
+          title="Reject this applicant?"
+          description={`${getApplicantName(app)} will be marked as rejected and will receive the rejection email.`}
+          confirmLabel="Yes, Reject"
+          onCancel={() => setConfirmOpen(false)}
+          onConfirm={() => { setConfirmOpen(false); onConfirm({ reason, feedback, emailSubject, emailBody }); }}
+        />
       </>}
     >
       <div style={{
@@ -518,7 +663,6 @@ function DenyModal({ app, onClose, onConfirm, isLoading = false }: { app: any; o
 }
 
 function ProfileModal({ app, onClose }: { app: any; onClose: () => void }) {
-  const group = TALENT_GROUP_LABELS[app.talent_group ?? app.talentGroup] ?? app.talent_group ?? app.talentGroup ?? "—";
   const status = app.status ?? "pending";
   const badge = STATUS_MAP[status] ?? STATUS_MAP.pending;
   const personalInfo = app.personalInfo ?? app.personal_info ?? {};
@@ -568,7 +712,6 @@ function ProfileModal({ app, onClose }: { app: any; onClose: () => void }) {
   const phone           = app.applicant_phone ?? app.applicantPhone ?? personalInfo.phone ?? "—";
   const gender          = app.applicant_gender ?? app.applicantGender ?? personalInfo.gender ?? "—";
   const birthdate       = app.applicant_birthdate ?? app.applicantBirthdate ?? personalInfo.birthdate ?? "—";
-  const age             = app.applicant_age ?? app.applicantAge ?? personalInfo.age ?? "—";
   const yearLevel       = app.applicant_year_level ?? app.applicantYearLevel ?? personalInfo.yearLevel ?? personalInfo.year_level ?? "—";
   const course          = app.applicant_course ?? app.applicantCourse ?? personalInfo.course ?? "—";
   const department      = app.applicant_department ?? app.applicantDepartment ?? personalInfo.department ?? "—";
@@ -609,81 +752,110 @@ function ProfileModal({ app, onClose }: { app: any; onClose: () => void }) {
     const parsed = new Date(raw.includes('T') ? raw : `${raw}T00:00:00`);
     return Number.isNaN(parsed.getTime()) ? null : parsed;
   })();
+  const computedAge = calculateAgeFromBirthdate(String(birthdate === '—' ? '' : birthdate));
+  const age = computedAge ?? app.applicant_age ?? app.applicantAge ?? personalInfo.age ?? null;
 
   const formattedBirthdate = safeBirthdate
     ? safeBirthdate.toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' })
     : null;
 
-  const ageBirthdateDisplay =
-    age && formattedBirthdate
-      ? `${age} yrs · ${formattedBirthdate}`
-      : (age || formattedBirthdate || '—');
+  const Field = ({ label, value }: { label: string; value?: string | null }) => (
+    <div>
+      <p className="text-[#6C757D] text-[12px] font-medium">{label}</p>
+      <p className="text-[#1A1A1A] text-[14px] break-words">{value || '—'}</p>
+    </div>
+  );
 
-  const Row = ({ label, value }: { label: string; value: string }) => (
-    <div style={{ marginBottom: 6 }}>
-      <span style={{ fontSize: 10, color: "#94A3B8", display: "block", marginBottom: 1, textTransform: "uppercase", letterSpacing: "0.05em" }}>{label}</span>
-      <span style={{ fontSize: 12, fontWeight: 500, color: "#0F172A", wordBreak: "break-word" }}>{value || "—"}</span>
+  const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
+    <div>
+      <h4 className="text-[#7A1E1E] text-[15px] font-bold mb-3 pb-1 border-b border-[#F0E0E0]">{title}</h4>
+      <div className="space-y-3">{children}</div>
     </div>
   );
 
   return (
-    <Modal
-      title="Applicant Profile"
-      subtitle={`${group} · ${badge.label}`}
-      onClose={onClose}
-      width={580}
-      footer={
-        <button onClick={onClose} style={{ padding: "9px 24px", borderRadius: 8, background: "#7A1E1E", border: "none", fontSize: 14, fontWeight: 600, color: "#fff", cursor: "pointer" }}>
-          Close
-        </button>
-      }
-    >
-      {/* Header */}
-      <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 12px", background: "#F8FAFC", borderRadius: 8, marginBottom: 14, border: "1px solid #E2E8F0" }}>
-        <div style={{ width: 56, height: 56, borderRadius: 8, background: "#F9EAEA", border: "2px solid #7A1E1E", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, overflow: "hidden" }}>
-          {photoUrl
-            ? <img src={photoUrl} alt="Applicant" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-            : <User style={{ width: 24, height: 24, color: "#7A1E1E" }} />
-          }
-        </div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <p style={{ fontSize: 15, fontWeight: 700, color: "#0F172A", margin: 0 }}>{name}</p>
-          <p style={{ fontSize: 11, color: "#94A3B8", margin: 0 }}>{studentId}</p>
-        </div>
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 }}>
-          <span style={{ fontSize: 10, fontWeight: 600, background: "#EFF6FF", color: "#1D4ED8", borderRadius: 999, padding: "2px 8px" }}>{group}</span>
-          <span style={{ fontSize: 10, fontWeight: 600, background: badge.bg, color: badge.text, borderRadius: 999, padding: "2px 8px", border: `1px solid ${badge.border}` }}>{badge.label}</span>
-        </div>
-      </div>
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="max-w-[95vw] sm:max-w-[680px] max-h-[90vh] flex flex-col overflow-hidden">
+        <DialogHeader>
+          <DialogTitle className="text-[#7A1E1E] text-[18px] font-bold">Applicant Profile</DialogTitle>
+          <DialogDescription className="text-[#6C757D] text-[13px]">Complete applicant information</DialogDescription>
+        </DialogHeader>
 
-      {/* Two-column grid */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px 20px" }}>
-        <Row label="Full Name"        value={name} />
-        <Row label="Student ID"       value={studentId} />
-        <Row label="Email"            value={email} />
-        <Row label="Phone"            value={phone} />
-        <Row label="Gender"           value={gender} />
-        <Row label="Age / Birthdate"  value={ageBirthdateDisplay} />
-        <Row label="Year Level"       value={yearLevel} />
-        <Row label="Course"           value={course} />
-        <Row label="Department"       value={departmentDisplay} />
-        <Row label="Permanent Address" value={permanentAddress} />
-        <Row label="Residing Address"  value={residingAddress} />
-        <Row label="Guardian"         value={guardianName} />
-        <Row label="Guardian Phone"   value={guardianPhone} />
-        <Row label="Relationship"     value={guardianRel} />
-        <Row label="Applied On"       value={app.applied_at ? new Date(app.applied_at).toLocaleDateString("en-PH", { year: "numeric", month: "short", day: "numeric" }) : "—"} />
-      </div>
-    </Modal>
+        <ScrollArea className="flex-1 overflow-y-auto pr-3">
+          <div className="space-y-6 pb-4">
+            <div className="flex items-center gap-4 pb-4 border-b border-[#E0E0E0]">
+              <div className="w-28 h-28 rounded-lg bg-[#7A1E1E]/10 border-2 border-[#7A1E1E]/30 flex items-center justify-center flex-shrink-0 overflow-hidden">
+                {photoUrl
+                  ? <img src={photoUrl} alt="Applicant photo" className="w-full h-full object-cover" />
+                  : <User className="w-12 h-12 text-[#7A1E1E]" />
+                }
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-[#1A1A1A] text-[18px] font-bold truncate">{name}</h3>
+                <p className="text-[#6C757D] text-[13px] mt-0.5">{studentId}</p>
+              </div>
+              <div className="flex flex-col items-end gap-1">
+                <span
+                  className="rounded-full border px-2 py-0.5 text-[10px] font-semibold"
+                  style={{ backgroundColor: badge.bg, color: badge.text, borderColor: badge.border }}
+                >
+                  {badge.label}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-x-10 gap-y-6 sm:grid-cols-2">
+              <div className="space-y-6">
+                <Section title="Personal Information">
+                  <Field label="Full Name" value={name} />
+                  <Field label="Gender" value={gender} />
+                  <Field label="Birthdate" value={formattedBirthdate || undefined} />
+                  <Field label="Age" value={age != null ? `${age} years old` : undefined} />
+                  <Field label="Permanent Address" value={permanentAddress} />
+                  <Field label="Residing Address" value={residingAddress} />
+                </Section>
+
+                <Section title="Contact Information">
+                  <Field label="Phone Number" value={phone} />
+                  <Field label="Email Address" value={email} />
+                </Section>
+
+                <Section title="In Case of Emergency">
+                  <Field label="Parent / Guardian Name" value={guardianName} />
+                  <Field label="Relationship" value={guardianRel} />
+                  <Field label="Contact Number" value={guardianPhone} />
+                </Section>
+              </div>
+
+              <div className="space-y-6">
+                <Section title="Academic Information">
+                  <Field label="Student ID" value={studentId} />
+                  <Field label="Year Level" value={yearLevel} />
+                  <Field label="Course / Strand" value={course} />
+                  <Field label="Department / School" value={departmentDisplay} />
+                </Section>
+
+                <Section title="Application Information">
+                  <Field
+                    label="Applied On"
+                    value={app.applied_at
+                      ? new Date(app.applied_at).toLocaleDateString("en-PH", { year: "numeric", month: "short", day: "numeric" })
+                      : undefined}
+                  />
+                  <Field label="Application Status" value={badge.label} />
+                </Section>
+              </div>
+            </div>
+          </div>
+        </ScrollArea>
+      </DialogContent>
+    </Dialog>
   );
 }
 
 // ── Helper functions ─────────────────────────────────────────────────────────
 const getApplicantName = (app: any): string =>
   app.applicant_name || app.applicantName || app.name || app.personalInfo?.name || app.user?.name || "—";
-
-const getApplicantEmail = (app: any): string =>
-  app.applicant_email || app.applicantEmail || app.email || app.personalInfo?.email || app.user?.email || "—";
 
 function LoadingSkeleton() {
   return (
@@ -700,75 +872,502 @@ function LoadingSkeleton() {
   );
 }
 
-function EmptyState({ message }: { message: string }) {
-  return (
-    <div style={{
-      textAlign: "center",
-      padding: "40px 20px",
-      background: "#F8FAFC",
-      borderRadius: 12,
-      border: "1px dashed #E2E8F0",
-    }}>
-      <AlertCircle style={{ width: 40, height: 40, color: "#94A3B8", margin: "0 auto 16px" }} />
-      <p style={{ fontSize: 14, color: "#64748B", margin: 0 }}>{message}</p>
-    </div>
-  );
-}
+function EvaluationModal({
+  app,
+  open,
+  onOpenChange,
+  onSave,
+}: {
+  app: any;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSave: (notes: string, evaluation: {
+    section_a: number[];
+    section_b: number[];
+    section_c: number[];
+    recommendation: 'accepted' | 'accepted_probation' | 'waitlisted' | 'not_qualified';
+    summary_notes: string;
+  }) => void;
+}) {
+  const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
+  const RATING_VALUES = [1, 2, 3, 4];
+  const sectionAList = [
+    'Demonstrates strong talent fundamentals during the interview/audition.',
+    'Performs with accuracy and consistency for assigned material.',
+    'Shows stage presence and confidence while performing.',
+    'Demonstrates rhythm/timing control appropriate to the talent group.',
+    'Applies interviewer feedback and adjusts performance effectively.',
+    'Shows preparedness and command of audition/interview requirements.',
+  ];
+  const sectionBList = [
+    'Shows clear commitment to regular trainings and rehearsals.',
+    'Demonstrates punctuality and reliability for scheduled activities.',
+    'Follows instructions and responds well to coaching.',
+    'Communicates professionally during interview interactions.',
+    'Demonstrates teamwork mindset and collaboration readiness.',
+  ];
+  const sectionCList = [
+    'Shows discipline and respectful behavior.',
+    'Demonstrates willingness to learn and improve.',
+    'Displays maturity and responsibility.',
+    'Shows potential to represent the university positively.',
+  ];
 
-// Interview Details Modal - displays interview information when calendar event is clicked
-function InterviewDetailsModal({ interview, onClose }: { interview: any; onClose: () => void }) {
-  if (!interview) return null;
-  
-  return (
-    <Modal
-      title="Interview Details"
-      subtitle={interview.applicantName || "Applicant"}
-      onClose={onClose}
-      width={500}
-      footer={<>
-        <CancelBtn onClick={onClose} />
-      </>}
+  const draftKey = evaluationDraftKey(app.id);
+  const [initialDraft] = useState<EvaluationDraft | null>(() => readEvaluationDraft(app.id));
+  const hydratedRef = useRef(initialDraft !== null);
+  const [summaryNotes, setSummaryNotes] = useState(initialDraft?.summaryNotes ?? '');
+  const [loadingNotes, setLoadingNotes] = useState(false);
+  const [sectionA, setSectionA] = useState<Record<string, number>>(initialDraft?.sectionA ?? {
+    criterion1: 0,
+    criterion2: 0,
+    criterion3: 0,
+    criterion4: 0,
+    criterion5: 0,
+    criterion6: 0,
+  });
+  const [sectionB, setSectionB] = useState<Record<string, number>>(initialDraft?.sectionB ?? {
+    criterion1: 0,
+    criterion2: 0,
+    criterion3: 0,
+    criterion4: 0,
+    criterion5: 0,
+  });
+  const [sectionC, setSectionC] = useState<Record<string, number>>(initialDraft?.sectionC ?? {
+    criterion1: 0,
+    criterion2: 0,
+    criterion3: 0,
+    criterion4: 0,
+  });
+  const [recommendation, setRecommendation] = useState<'accepted' | 'accepted_probation' | 'waitlisted' | 'not_qualified' | ''>(initialDraft?.recommendation ?? '');
+
+  const calculateTotal = (section: Record<string, number>) => Object.values(section).reduce((sum, val) => sum + Number(val || 0), 0);
+  const calculateAverage = (section: Record<string, number>) => {
+    const count = Object.keys(section).length;
+    return count > 0 ? calculateTotal(section) / count : 0;
+  };
+  const calculateOverallRating = () => {
+    const avgA = calculateAverage(sectionA);
+    const avgB = calculateAverage(sectionB);
+    const avgC = calculateAverage(sectionC);
+    return (avgA * 0.6) + (avgB * 0.25) + (avgC * 0.15);
+  };
+  const getAdjectivalRating = (rating: number) => {
+    if (rating >= 3.5) return 'Outstanding';
+    if (rating >= 3.0) return 'Very Satisfactory';
+    if (rating >= 2.0) return 'Satisfactory';
+    if (rating >= 1.5) return 'Needs Improvement';
+    return 'Unsatisfactory';
+  };
+
+  const allRatings = [
+    ...Object.values(sectionA),
+    ...Object.values(sectionB),
+    ...Object.values(sectionC),
+  ];
+  const canSubmit = allRatings.every((value) => Number(value) > 0)
+    && recommendation !== ''
+    && summaryNotes.trim() !== '';
+
+  const buildOutcomeNotes = () => {
+    const overall = calculateOverallRating();
+    const lines: string[] = [
+      'Interview Evaluation - Performance Appraisal',
+      `Applicant: ${getApplicantName(app)}`,
+      `Interview Date: ${app.interview?.scheduled_at ? new Date(app.interview.scheduled_at).toLocaleString('en-PH', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'TBD'}`,
+      '',
+      'Section A - Interview Performance (60%)',
+      ...sectionAList.map((label, idx) => `${idx + 1}. ${label} - ${sectionA[`criterion${idx + 1}`]}`),
+      `Total for Part A: ${calculateTotal(sectionA)}`,
+      `Average for Part A: ${calculateAverage(sectionA).toFixed(2)}`,
+      '',
+      'Section B - Readiness & Commitment (25%)',
+      ...sectionBList.map((label, idx) => `${idx + 1}. ${label} - ${sectionB[`criterion${idx + 1}`]}`),
+      `Total for Part B: ${calculateTotal(sectionB)}`,
+      `Average for Part B: ${calculateAverage(sectionB).toFixed(2)}`,
+      '',
+      'Section C - Character & Potential (15%)',
+      ...sectionCList.map((label, idx) => `${idx + 1}. ${label} - ${sectionC[`criterion${idx + 1}`]}`),
+      `Total for Part C: ${calculateTotal(sectionC)}`,
+      `Average for Part C: ${calculateAverage(sectionC).toFixed(2)}`,
+      '',
+      `Overall Rating: ${overall.toFixed(2)} / 4.00`,
+      `Adjectival Rating: ${getAdjectivalRating(overall)}`,
+      `Interview Recommendation: ${recommendation ? recommendation.replace(/_/g, ' ').toUpperCase() : 'NOT SELECTED'}`,
+      '',
+      'Summary Notes:',
+      summaryNotes?.trim() || '-',
+    ];
+    return lines.join('\n');
+  };
+
+  useEffect(() => {
+    let mounted = true;
+    if (!open) {
+      setSummaryNotes('');
+      setLoadingNotes(false);
+      setRecommendation('');
+      setSectionA({ criterion1: 0, criterion2: 0, criterion3: 0, criterion4: 0, criterion5: 0, criterion6: 0 });
+      setSectionB({ criterion1: 0, criterion2: 0, criterion3: 0, criterion4: 0, criterion5: 0 });
+      setSectionC({ criterion1: 0, criterion2: 0, criterion3: 0, criterion4: 0 });
+      return;
+    }
+
+    if (initialDraft !== null) return;
+
+    const fetchNotes = async () => {
+      setLoadingNotes(true);
+      try {
+        const res = await apiClient.get(`/recruitment/applications/${app.id}`);
+        const payload = res.data?.data || res.data || {};
+        const evaluation = payload?.interview?.evaluation ?? app.interview?.evaluation;
+        if (!mounted) return;
+        if (evaluation) {
+          setSectionA(Object.fromEntries(evaluation.section_a.map((value: number, index: number) => [`criterion${index + 1}`, value])));
+          setSectionB(Object.fromEntries(evaluation.section_b.map((value: number, index: number) => [`criterion${index + 1}`, value])));
+          setSectionC(Object.fromEntries(evaluation.section_c.map((value: number, index: number) => [`criterion${index + 1}`, value])));
+          setRecommendation(evaluation.recommendation);
+          setSummaryNotes(evaluation.summary_notes || '');
+        } else {
+          setSectionA({ criterion1: 0, criterion2: 0, criterion3: 0, criterion4: 0, criterion5: 0, criterion6: 0 });
+          setSectionB({ criterion1: 0, criterion2: 0, criterion3: 0, criterion4: 0, criterion5: 0 });
+          setSectionC({ criterion1: 0, criterion2: 0, criterion3: 0, criterion4: 0 });
+          setRecommendation('');
+          setSummaryNotes('');
+        }
+      } catch (err: any) {
+        console.error('Failed to load interview notes:', err);
+        if (!mounted) return;
+        setSectionA({ criterion1: 0, criterion2: 0, criterion3: 0, criterion4: 0, criterion5: 0, criterion6: 0 });
+        setSectionB({ criterion1: 0, criterion2: 0, criterion3: 0, criterion4: 0, criterion5: 0 });
+        setSectionC({ criterion1: 0, criterion2: 0, criterion3: 0, criterion4: 0 });
+        setRecommendation('');
+        setSummaryNotes('');
+      } finally {
+        hydratedRef.current = true;
+        if (mounted) setLoadingNotes(false);
+      }
+    };
+
+    fetchNotes();
+
+    return () => { mounted = false; };
+  }, [open, app.id]);
+
+  useEffect(() => {
+    if (!open || !hydratedRef.current) return;
+    const hasContent = summaryNotes.trim() !== ''
+      || recommendation !== ''
+      || [...Object.values(sectionA), ...Object.values(sectionB), ...Object.values(sectionC)].some((value) => Number(value) > 0);
+    try {
+      if (!hasContent) {
+        window.sessionStorage.removeItem(draftKey);
+        return;
+      }
+      const draft: EvaluationDraft = { sectionA, sectionB, sectionC, recommendation, summaryNotes };
+      window.sessionStorage.setItem(draftKey, JSON.stringify(draft));
+    } catch {
+      // Storage may be full or unavailable; the form still works without a draft.
+    }
+  }, [open, draftKey, sectionA, sectionB, sectionC, recommendation, summaryNotes]);
+
+  const hasDraft = summaryNotes.trim() !== ''
+    || recommendation !== ''
+    || [...Object.values(sectionA), ...Object.values(sectionB), ...Object.values(sectionC)].some((value) => Number(value) > 0);
+
+  const discardDraft = () => {
+    setSummaryNotes('');
+    setRecommendation('');
+    setSectionA({ criterion1: 0, criterion2: 0, criterion3: 0, criterion4: 0, criterion5: 0, criterion6: 0 });
+    setSectionB({ criterion1: 0, criterion2: 0, criterion3: 0, criterion4: 0, criterion5: 0 });
+    setSectionC({ criterion1: 0, criterion2: 0, criterion3: 0, criterion4: 0 });
+    try {
+      window.sessionStorage.removeItem(draftKey);
+    } catch {
+      // Storage unavailable; the form is already cleared.
+    }
+  };
+
+  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
+  const [showScrollHint, setShowScrollHint] = useState(false);
+  useEffect(() => {
+    if (!bodyEl) return;
+    const sync = () => setShowScrollHint(bodyEl.scrollHeight - bodyEl.scrollTop - bodyEl.clientHeight > 8);
+    sync();
+    bodyEl.addEventListener('scroll', sync);
+    const observer = new ResizeObserver(sync);
+    observer.observe(bodyEl);
+    return () => {
+      bodyEl.removeEventListener('scroll', sync);
+      observer.disconnect();
+    };
+  }, [bodyEl]);
+
+  if (!app) return null;
+
+  const scheduledAt = app.interview?.scheduled_at
+    ? new Date(app.interview.scheduled_at).toLocaleString('en-PH', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+    : 'TBD';
+  const overallRating = calculateOverallRating();
+  const anyRated = allRatings.some((value) => Number(value) > 0);
+  const recommendationLabel = recommendation === 'accepted'
+    ? 'Accepted'
+    : recommendation === 'accepted_probation'
+    ? 'Accepted with Probation'
+    : recommendation === 'waitlisted'
+    ? 'Waitlisted'
+    : recommendation === 'not_qualified'
+    ? 'Not Qualified'
+    : 'Not selected';
+
+  const RatingButton = ({ value, currentValue, onClick }: { value: number; currentValue: number; onClick: () => void }) => (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`w-9 h-9 rounded-md border-2 text-sm font-medium transition-all ${
+        currentValue === value
+          ? 'bg-[#6B1D1D] border-[#6B1D1D] text-white'
+          : 'border-gray-300 hover:border-gray-400'
+      }`}
     >
-      <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-        <div>
-          <label style={labelStyle}>Applicant Name</label>
-          <div style={{ fontSize: 14, color: "#0F172A", padding: "10px 0", fontWeight: 500 }}>{interview.applicantName || "N/A"}</div>
-        </div>
-        <div>
-          <label style={labelStyle}>Scheduled Date</label>
-          <div style={{ fontSize: 14, color: "#0F172A", padding: "10px 0", fontWeight: 500 }}>
-            {interview.date ? new Date(interview.date).toLocaleDateString() : "N/A"}
-          </div>
-        </div>
-        <div>
-          <label style={labelStyle}>Scheduled Time</label>
-          <div style={{ fontSize: 14, color: "#0F172A", padding: "10px 0", fontWeight: 500 }}>{interview.time || "N/A"}</div>
-        </div>
-        {interview.venue && (
-          <div>
-            <label style={labelStyle}>Location / Venue</label>
-            <div style={{ fontSize: 14, color: "#0F172A", padding: "10px 0", fontWeight: 500 }}>{interview.venue}</div>
-          </div>
-        )}
-        {interview.notes && (
-          <div>
-            <label style={labelStyle}>Notes</label>
-            <div style={{ fontSize: 14, color: "#0F172A", padding: "10px 0", fontWeight: 500, whiteSpace: "pre-wrap" }}>{interview.notes}</div>
-          </div>
-        )}
+      {value}
+    </button>
+  );
+
+  const renderCriteriaTable = (
+    title: string,
+    list: string[],
+    section: Record<string, number>,
+    onUpdate: (key: string, value: number) => void,
+    totalLabel: string,
+  ) => {
+    const ratedCount = Object.values(section).filter((value) => Number(value) > 0).length;
+    return (
+    <div className="rounded-xl border border-[#E2E8F0] bg-white">
+      <div className="px-4 py-2 border-b border-[#E2E8F0] flex items-center justify-between gap-3">
+        <h4 className="text-sm font-semibold text-[#0F172A]">{title}</h4>
+        <span className="text-xs font-medium text-[#6c757d] whitespace-nowrap">• {ratedCount}/{list.length} rated</span>
       </div>
-    </Modal>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse">
+          <thead>
+            <tr className="bg-gray-50 border-b border-[#E2E8F0]">
+              <th className="text-left px-4 py-1.5 text-sm text-[#475569] w-[60%]">Criteria</th>
+              {RATING_VALUES.map((value) => (
+                <th key={value} className="text-center px-2 py-1.5 text-sm text-[#475569] w-[10%]">{value}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((label, index) => {
+              const key = `criterion${index + 1}`;
+              const value = Number(section[key] || 0);
+              return (
+                <tr key={key} className={index % 2 === 1 ? 'bg-gray-50/50' : ''}>
+                  <td className="px-4 py-1.5 text-sm text-[#0F172A]">{label}</td>
+                  {RATING_VALUES.map((rate) => (
+                    <td key={rate} className="text-center px-2 py-1">
+                      <RatingButton value={rate} currentValue={value} onClick={() => onUpdate(key, rate)} />
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
+            <tr className="bg-gray-100 font-medium border-t border-[#E2E8F0]">
+              <td className="px-4 py-1.5 text-sm text-[#0F172A]">{totalLabel}</td>
+              <td colSpan={4} className="text-center px-2 py-1.5 text-sm text-[#0F172A]">{calculateTotal(section)}</td>
+            </tr>
+            <tr className="bg-gray-100 font-medium border-t border-[#E2E8F0]">
+              <td className="px-4 py-1.5 text-sm text-[#0F172A]">Average</td>
+              <td colSpan={4} className="text-center px-2 py-1.5 text-sm text-[#0F172A]">{calculateAverage(section).toFixed(2)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    );
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-[min(95vw,80rem)] sm:max-w-[min(95vw,80rem)] max-h-[90vh] h-[90vh] flex flex-col p-0 gap-0 overflow-hidden">
+        <DialogHeader className="px-5 py-3 border-b shrink-0 text-left">
+          <DialogTitle className="text-xl">Interview Evaluation - Performance Appraisal</DialogTitle>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <span className="inline-flex items-center rounded-full bg-[#F1F5F9] px-3 py-1 text-xs font-medium text-[#334155]">Applicant: {getApplicantName(app)}</span>
+            <span className="inline-flex items-center rounded-full bg-[#F1F5F9] px-3 py-1 text-xs font-medium text-[#334155]">Interview: {scheduledAt}</span>
+          </div>
+          <DialogDescription className="sr-only">Use the same criteria format as final and renewal evaluations before approving or rejecting the applicant.</DialogDescription>
+        </DialogHeader>
+
+        <div className="relative flex-1 min-h-0">
+          <div ref={setBodyEl} className="h-full overflow-y-auto px-5 pb-3 space-y-4">
+            <div className="sticky top-0 z-10 -mx-5 px-5 mb-1 h-14 flex items-center gap-6 border-b border-[#E2E8F0] bg-white shadow-sm">
+              <div>
+                <p className="text-[11px] uppercase tracking-wide text-[#6c757d]">Overall Rating</p>
+                <p className="text-base font-bold leading-tight text-[#0F172A]">
+                  {anyRated ? overallRating.toFixed(2) : '—'} <span className="text-xs font-normal text-[#6c757d]">/ 4.00</span>
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] uppercase tracking-wide text-[#6c757d]">Adjectival Rating</p>
+                <p className="text-sm font-semibold leading-tight text-[#0F172A]">{anyRated ? getAdjectivalRating(overallRating) : 'Pending'}</p>
+              </div>
+              <div className="ml-auto text-right">
+                <p className="text-[11px] uppercase tracking-wide text-[#6c757d]">Recommendation</p>
+                <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                  recommendation ? 'bg-[#6B1D1D]/10 text-[#6B1D1D]' : 'bg-gray-100 text-[#6c757d]'
+                }`}>
+                  {recommendationLabel}
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-2 text-xs text-[#475569]">
+              <p className="font-semibold text-[#0F172A] mb-1">Rating scale</p>
+              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-0.5">
+                <li><strong>1</strong> – Does not yet meet the expected standard</li>
+                <li><strong>2</strong> – Partially meets the expected standard</li>
+                <li><strong>3</strong> – Meets the expected standard</li>
+                <li><strong>4</strong> – Exceeds the expected standard</li>
+              </ul>
+            </div>
+
+          {renderCriteriaTable(
+            'Section A - Interview Performance (60%)',
+            sectionAList,
+            sectionA,
+            (key, value) => setSectionA((prev) => ({ ...prev, [key]: value })),
+            'Total for Part A'
+          )}
+
+          {renderCriteriaTable(
+            'Section B - Readiness & Commitment (25%)',
+            sectionBList,
+            sectionB,
+            (key, value) => setSectionB((prev) => ({ ...prev, [key]: value })),
+            'Total for Part B'
+          )}
+
+          {renderCriteriaTable(
+            'Section C - Character & Potential (15%)',
+            sectionCList,
+            sectionC,
+            (key, value) => setSectionC((prev) => ({ ...prev, [key]: value })),
+            'Total for Part C'
+          )}
+
+          <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-4">
+            <div>
+              <label className="block text-sm font-semibold text-[#475569] mb-2">Interview Recommendation</label>
+              <RadioGroup
+                value={recommendation}
+                onValueChange={(value) => setRecommendation(value as 'accepted' | 'accepted_probation' | 'waitlisted' | 'not_qualified')}
+                className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+              >
+                <div className="flex items-center space-x-2 rounded-md border border-transparent px-1 py-1">
+                  <RadioGroupItem value="accepted" id="interview-rec-accepted" className={evaluationRadioClass} />
+                  <Label htmlFor="interview-rec-accepted" className="cursor-pointer text-[#0F172A]">Accepted</Label>
+                </div>
+                <div className="flex items-center space-x-2 rounded-md border border-transparent px-1 py-1">
+                  <RadioGroupItem value="accepted_probation" id="interview-rec-probation" className={evaluationRadioClass} />
+                  <Label htmlFor="interview-rec-probation" className="cursor-pointer text-[#0F172A]">Accepted with Probation</Label>
+                </div>
+                <div className="flex items-center space-x-2 rounded-md border border-transparent px-1 py-1">
+                  <RadioGroupItem value="waitlisted" id="interview-rec-waitlisted" className={evaluationRadioClass} />
+                  <Label htmlFor="interview-rec-waitlisted" className="cursor-pointer text-[#0F172A]">Waitlisted</Label>
+                </div>
+                <div className="flex items-center space-x-2 rounded-md border border-transparent px-1 py-1">
+                  <RadioGroupItem value="not_qualified" id="interview-rec-not-qualified" className={evaluationRadioClass} />
+                  <Label htmlFor="interview-rec-not-qualified" className="cursor-pointer text-[#0F172A]">Not Qualified</Label>
+                </div>
+              </RadioGroup>
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-[#475569] mb-2">Summary Notes <span className="text-red-600">*</span></label>
+              <textarea
+                value={summaryNotes}
+                onChange={(e) => setSummaryNotes(e.target.value)}
+                rows={5}
+                placeholder={loadingNotes ? 'Loading saved notes...' : 'Write summary observations and key interview remarks...'}
+                disabled={loadingNotes}
+                className="w-full rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 text-sm text-[#0F172A] outline-none focus:border-[#7A1E1E]"
+              />
+            </div>
+          </div>
+          </div>
+          {showScrollHint && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-white to-transparent" />
+          )}
+        </div>
+
+        <div className="px-5 py-3 border-t bg-white flex gap-3 justify-end items-center shrink-0">
+          {hasDraft && (
+            <span className="mr-auto text-xs text-[#64748B]">Draft saved on this device</span>
+          )}
+          {hasDraft && (
+            <button
+              onClick={discardDraft}
+              className="rounded-xl px-4 py-3 text-sm font-semibold text-[#B91C1C] hover:bg-[#FEF2F2]"
+            >
+              Discard draft
+            </button>
+          )}
+          <button
+            onClick={() => onOpenChange(false)}
+            className="rounded-xl border border-[#CBD5E1] bg-white px-4 py-3 text-sm font-semibold text-[#475569] hover:bg-[#F8FAFC]"
+          >
+            Close
+          </button>
+          <button
+            onClick={() => {
+              if (!canSubmit) {
+                toast.error('Complete all ratings, select a recommendation, and add summary notes before saving.');
+                return;
+              }
+              if (!recommendation) return;
+              setSaveConfirmOpen(true);
+            }}
+            className="rounded-xl bg-[#7A1E1E] px-4 py-3 text-sm font-semibold text-white hover:bg-[#5C1616]"
+          >
+            Save Evaluation
+          </button>
+        </div>
+        <ConfirmDialog
+          open={saveConfirmOpen}
+          title="Save this evaluation?"
+          description={`The evaluation for ${getApplicantName(app)} will be saved with the recommendation "${recommendation ? recommendation.replace(/_/g, ' ') : ''}".`}
+          confirmLabel="Yes, Save"
+          onCancel={() => setSaveConfirmOpen(false)}
+          onConfirm={() => {
+            setSaveConfirmOpen(false);
+            if (!recommendation) return;
+            onSave(buildOutcomeNotes(), {
+              section_a: Object.values(sectionA),
+              section_b: Object.values(sectionB),
+              section_c: Object.values(sectionC),
+              recommendation,
+              summary_notes: summaryNotes.trim(),
+            });
+          }}
+        />
+      </DialogContent>
+    </Dialog>
   );
 }
 
-export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules = [] }: DirectorRecruitmentTabProps) {
+export function DirectorRecruitmentTab({
+  onApprovalSuccess,
+  onOpenTraineeEvaluationFromCalendar,
+  onOpenScholarRenewalFromCalendar,
+}: DirectorRecruitmentTabProps) {
   const today = new Date();
 
   // Data state
   const [applications, setApplications] = useState<any[]>([]);
-  const [interviews, setInterviews] = useState<any[]>([]);
+  const [evaluationScheduleEvents, setEvaluationScheduleEvents] = useState<CalendarEventItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
   // Modal state
   const [calYear, setCalYear] = useState(today.getFullYear());
@@ -779,7 +1378,10 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
   const [scheduleApp, setScheduleApp] = useState<any | null>(null);
   const [isRescheduling, setIsRescheduling] = useState(false);
   const [approveApp, setApproveApp] = useState<any | null>(null);
+  const [resendConfirmApp, setResendConfirmApp] = useState<any | null>(null);
   const [denyApp, setDenyApp] = useState<any | null>(null);
+  const [resendingInvitationId, setResendingInvitationId] = useState<number | null>(null);
+  const [evaluationApp, setEvaluationApp] = useState<any | null>(null);
 
   // Returns true if the interview is scheduled but its datetime is still in the future
   const isInterviewPending = (app: any): boolean => {
@@ -787,29 +1389,118 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
     return new Date(app.interview.scheduled_at) > new Date();
   };
   const [detailApp, setDetailApp] = useState<any | null>(null);
-  const [interviewDetailsModal, setInterviewDetailsModal] = useState<any | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
+
+  const isInterviewDue = (app: any): boolean => {
+    if (!app?.interview?.scheduled_at) return false;
+    return new Date(app.interview.scheduled_at) <= new Date();
+  };
+
+  const hasCompletedEvaluation = (app: any): boolean => Boolean(
+    app?.interview?.completed_at
+    && app?.interview?.evaluation?.recommendation
+    && app?.interview?.evaluation?.summary_notes?.trim(),
+  );
 
   const fetchData = async () => {
     try {
       setLoading(true);
-      setError(null);
 
-      // Fetch all applications — interview data is embedded via eager loading
-      const appsRes = await apiClient.get('/recruitment/applications');
+      // Fetch applications and trainee/scholar schedules for a unified calendar.
+      const [applicationsResult, traineeRows, evaluationRows] = await Promise.all([
+        applicationClient.getApplications(),
+        trainingClient.getTrainees({ includeScholars: true }),
+        trainingClient.getEvaluations().catch(() => []),
+      ]);
 
-      // Handle nested data structure
-      const applicationsData = Array.isArray(appsRes.data.data) ? appsRes.data.data : (Array.isArray(appsRes.data) ? appsRes.data : []);
+      // An evaluation event is only done once its evaluation form has been submitted.
+      const submittedEvaluations = (evaluationRows as any[])
+        .filter((evaluation) => String(evaluation?.status || '').toLowerCase() !== 'draft')
+        .map((evaluation) => ({
+          traineeId: Number(evaluation?.trainee_id),
+          type: String(evaluation?.evaluation_type || ''),
+          createdAt: evaluation?.created_at ? new Date(String(evaluation.created_at).replace(' ', 'T')) : null,
+        }));
 
-      console.log('Fetched applications:', applicationsData);
-      console.log('Application statuses:', applicationsData.map((app: any) => ({ id: app.id, status: app.status, hasInterview: !!app.interview })));
+      const applicationsData = Array.isArray(applicationsResult?.data)
+        ? applicationsResult.data
+        : [];
 
-      setApplications(applicationsData);
+      const applicantOnlyRows = applicationsData.filter((app: any) => {
+        const role = String(app?.user?.role || app?.role || '').toLowerCase().trim();
+        return role !== 'scholar';
+      });
+
+      // Scholar schedules are saved to renewal_evaluation_* fields, trainee schedules to final_evaluation_*.
+      const normalizedEvaluationEvents: CalendarEventItem[] = traineeRows.flatMap((row: any) => {
+        const role = String(row?.user?.role || '').toLowerCase();
+        const isScholar = role === 'scholar';
+        const buildEvent = (
+          scheduledAtRaw: string,
+          venue: string | null | undefined,
+          category: CalendarCategory,
+          idPrefix: string,
+        ): CalendarEventItem => {
+          const scheduledAt = new Date(scheduledAtRaw);
+          const evaluationType = category === 'member-renewal-evaluation' ? 'scholar_renewal' : 'trainee_final';
+          const dayStart = new Date(scheduledAt);
+          dayStart.setHours(0, 0, 0, 0);
+          const evaluated = !Number.isNaN(scheduledAt.getTime()) && submittedEvaluations.some((evaluation) =>
+            evaluation.traineeId === Number(row?.id)
+            && evaluation.type === evaluationType
+            && evaluation.createdAt !== null
+            && !Number.isNaN(evaluation.createdAt.getTime())
+            && evaluation.createdAt.getTime() >= dayStart.getTime()
+          );
+          return {
+            evaluated,
+            id: `${idPrefix}-${row?.id}`,
+            category,
+            title: row?.user?.name || row?.name || 'Scheduled Evaluation',
+            date: scheduledAtRaw,
+            time: Number.isNaN(scheduledAt.getTime())
+              ? 'Invalid time'
+              : scheduledAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            venue: venue || '',
+            notes: category === 'member-renewal-evaluation' ? 'Member Renewal Evaluation' : 'Trainee Final Evaluation',
+            traineeId: Number(row?.id || 0) || undefined,
+            userId: Number(row?.user_id || row?.user?.id || 0) || undefined,
+          };
+        };
+
+        const events: CalendarEventItem[] = [];
+        if (row?.final_evaluation_scheduled_at) {
+          events.push(buildEvent(
+            row.final_evaluation_scheduled_at,
+            row.final_evaluation_venue,
+            isScholar ? 'member-renewal-evaluation' : 'trainee-final-evaluation',
+            'eval',
+          ));
+        }
+        if (row?.renewal_evaluation_scheduled_at) {
+          const renewalTerm = row.renewal_evaluation_semester && row.renewal_evaluation_year
+            ? { semester: String(row.renewal_evaluation_semester), year: Number(row.renewal_evaluation_year) }
+            : undefined;
+          events.push({
+            ...buildEvent(
+              row.renewal_evaluation_scheduled_at,
+              row.renewal_evaluation_venue,
+              'member-renewal-evaluation',
+              'renewal',
+            ),
+            renewalTerm,
+          });
+        }
+        return events;
+      });
+
+      setApplications(applicantOnlyRows);
+      setEvaluationScheduleEvents(normalizedEvaluationEvents);
     } catch (err: any) {
-      // apiClient returns { status, message, data, errors }
-      const msg = err.data?.message || err.message || 'Failed to load recruitment data';
+      const normalizedError = normalizeApiError(err);
+      const msg = normalizedError.message || 'Failed to load recruitment data';
       console.error('Fetch error:', err);
-      setError(msg);
+      // store nothing locally; notify user
       toast.error(msg);
     } finally {
       setLoading(false);
@@ -820,11 +1511,22 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
     fetchData();
   }, []);
 
-  const handleApprove = async (applicationId: number, data: { notes: string; emailSubject: string; emailBody: string }) => {
+  const handleApprove = async (applicationId: number, data: { notes: string; emailSubject: string; emailBody: string; interviewOutcomeNotes?: string }) => {
     // Block if interview hasn't happened yet
     const targetApp = applications.find(a => a.id === applicationId);
     if (targetApp && isInterviewPending(targetApp)) {
       toast.error('Cannot approve \u2014 the scheduled interview has not happened yet.');
+      setApproveApp(null);
+      return;
+    }
+    if (targetApp && targetApp.interview?.attendance !== 'attended') {
+      toast.error('Cannot approve \u2014 the applicant\'s attendance must be recorded as attended.');
+      setApproveApp(null);
+      return;
+    }
+    const recommendation = targetApp?.interview?.evaluation?.recommendation;
+    if (targetApp && recommendation !== 'accepted' && recommendation !== 'accepted_probation') {
+      toast.error('Cannot approve \u2014 the interview evaluation must recommend acceptance.');
       setApproveApp(null);
       return;
     }
@@ -834,19 +1536,30 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
         approval_notes: data.notes,
         email_subject: data.emailSubject,
         email_body: data.emailBody,
+        interview_outcome_notes: data.interviewOutcomeNotes,
       });
-      toast.success(response.data?.message || 'Application approved');
+      if (response.data?.email_delivery_status === 'failed') {
+        toast.warning(response.data?.message || 'Application approved, but the account setup email failed. Use Resend Invitation.');
+      } else {
+        toast.success(response.data?.message || 'Application approved');
+      }
       setApproveApp(null);
       
       // PRESERVE DATA: Update local state using .map() to preserve ALL properties
       setApplications(prev => prev.map(app => {
         if (app.id === applicationId) {
           return {
-            ...app,  // Spread ALL existing properties (applicant_name, email, etc.)
+            ...app,
             status: 'approved',
             approval_notes: data.notes,
-            // Preserve interview data if it exists
-            interview: app.interview || response.data?.interview,
+            interview: app.interview
+              ? {
+                  ...app.interview,
+                  outcome: 'passed',
+                  outcome_notes: data.interviewOutcomeNotes ?? app.interview.outcome_notes,
+                  completed_at: app.interview.completed_at || new Date().toISOString(),
+                }
+              : app.interview || response.data?.interview,
           };
         }
         return app;
@@ -857,42 +1570,38 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
         await onApprovalSuccess();
       }
 
+      applicationClient.invalidateCache();
       await fetchData();
     } catch (err: any) {
+      const normalizedError = normalizeApiError(err);
+
       // Handle validation errors (422)
-      // Note: apiClient error interceptor returns { status, message, data, errors }
       console.error('Approve request failed. Full error object:', err);
-      if (err.status === 422) {
-        console.error('422 Response data:', err.data);
-        const errors = err.errors;
-        const message = err.data?.message;
-        
-        if (errors && typeof errors === 'object' && Object.keys(errors).length > 0) {
-          // Laravel validation errors
-          const errorMessages = Object.entries(errors)
-            .map(([field, msgs]: any) => `${field}: ${Array.isArray(msgs) ? msgs.join(', ') : msgs}`)
-            .join('\n');
-          console.error('Validation errors found:', errorMessages);
-          toast.error(`Validation failed:\n${errorMessages}`);
-        } else if (message) {
-          // DomainException message (e.g., workflow violations)
-          console.error('Approval failed with message:', message);
-          toast.error(message);
+      if (normalizedError.status === 422) {
+        console.error('422 Response data:', normalizedError.data);
+        const validationText = formatValidationErrors(normalizedError.errors);
+
+        if (validationText) {
+          console.error('Validation errors found:', validationText);
+          toast.error(`Validation failed:\n${validationText}`);
+        } else if (normalizedError.message) {
+          console.error('Approval failed with message:', normalizedError.message);
+          toast.error(normalizedError.message);
         } else {
-          console.error('422 Error response:', err.data);
-          toast.error('Validation failed: ' + JSON.stringify(err.data));
+          console.error('422 Error response:', normalizedError.data);
+          toast.error('Validation failed. Please review your input and try again.');
         }
       } else {
         // Handle other errors
         console.error('Approve error:', err);
-        toast.error(err.message || 'Failed to approve application');
+        toast.error(normalizedError.message || 'Failed to approve application');
       }
     } finally {
       setActionLoading(false);
     }
   };
 
-  const handleReject = async (applicationId: number, data: { reason: string; feedback: string; emailSubject: string; emailBody: string }) => {
+  const handleReject = async (applicationId: number, data: { reason: string; feedback: string; emailSubject: string; emailBody: string; interviewOutcomeNotes?: string }) => {
     // Block if interview hasn't happened yet
     const targetApp = applications.find(a => a.id === applicationId);
     if (targetApp && isInterviewPending(targetApp)) {
@@ -907,55 +1616,96 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
         denial_feedback: data.feedback,
         email_subject: data.emailSubject,
         email_body: data.emailBody,
+        interview_outcome_notes: data.interviewOutcomeNotes,
       });
-      toast.success('Application rejected');
+      if (response.data?.email_delivery_status === 'failed') {
+        toast.warning(response.data?.email_delivery_message || 'Application rejected, but the applicant email could not be sent.');
+      } else {
+        toast.success('Application rejected');
+      }
       setDenyApp(null);
       
       // PRESERVE DATA: Update local state using .map() to preserve ALL properties
       setApplications(prev => prev.map(app => {
         if (app.id === applicationId) {
           return {
-            ...app,  // Spread ALL existing properties (applicant_name, email, etc.)
+            ...app,
             status: 'rejected',
             denial_reason: data.reason,
             denial_feedback: data.feedback,
-            // Preserve interview data if it exists
-            interview: app.interview || response.data?.interview,
+            interview: app.interview
+              ? {
+                  ...app.interview,
+                  outcome: 'failed',
+                  outcome_notes: data.interviewOutcomeNotes ?? app.interview.outcome_notes,
+                  completed_at: app.interview.completed_at || new Date().toISOString(),
+                }
+              : app.interview || response.data?.interview,
           };
         }
         return app;
       }));
 
+      applicationClient.invalidateCache();
       await fetchData();
     } catch (err: any) {
+      const normalizedError = normalizeApiError(err);
+
       // Handle validation errors (422)
-      // Note: apiClient error interceptor returns { status, message, data, errors }
       console.error('Reject request failed. Full error object:', err);
-      if (err.status === 422) {
-        console.error('422 Response data:', err.data);
-        const errors = err.errors;
-        const message = err.data?.message;
-        
-        if (errors && typeof errors === 'object' && Object.keys(errors).length > 0) {
-          // Laravel validation errors
-          const errorMessages = Object.entries(errors)
-            .map(([field, msgs]: any) => `${field}: ${Array.isArray(msgs) ? msgs.join(', ') : msgs}`)
-            .join('\n');
-          console.error('Validation errors found:', errorMessages);
-          toast.error(`Validation failed:\n${errorMessages}`);
-        } else if (message) {
-          // DomainException message (e.g., workflow violations)
-          console.error('Rejection failed with message:', message);
-          toast.error(message);
+      if (normalizedError.status === 422) {
+        console.error('422 Response data:', normalizedError.data);
+        const validationText = formatValidationErrors(normalizedError.errors);
+
+        if (validationText) {
+          console.error('Validation errors found:', validationText);
+          toast.error(`Validation failed:\n${validationText}`);
+        } else if (normalizedError.message) {
+          console.error('Rejection failed with message:', normalizedError.message);
+          toast.error(normalizedError.message);
         } else {
-          console.error('422 Error response:', err.data);
-          toast.error('Validation failed: ' + JSON.stringify(err.data));
+          console.error('422 Error response:', normalizedError.data);
+          toast.error('Validation failed. Please review your input and try again.');
         }
       } else {
         // Handle other errors
         console.error('Reject error:', err);
-        toast.error(err.message || 'Failed to reject application');
+        toast.error(normalizedError.message || 'Failed to reject application');
       }
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleResendInvitation = async (applicationId: number) => {
+    try {
+      setResendingInvitationId(applicationId);
+      const response = await apiClient.post(`/recruitment/applications/${applicationId}/resend-invitation`);
+      toast.success(response.data?.message || 'Password setup link sent.');
+      applicationClient.invalidateCache();
+      await fetchData();
+    } catch (err: any) {
+      const normalizedError = normalizeApiError(err);
+      toast.error(normalizedError.message || 'Failed to resend account setup email.');
+      applicationClient.invalidateCache();
+      await fetchData();
+    } finally {
+      setResendingInvitationId(null);
+    }
+  };
+
+  const handleRecordAttendance = async (applicationId: number, interviewId: number, attendance: 'attended' | 'no_show') => {
+    try {
+      setActionLoading(true);
+      const res = await apiClient.patch(`/recruitment/interviews/${interviewId}/attendance`, { attendance });
+      toast.success(res.data?.message || 'Attendance recorded');
+      setApplications(prev => prev.map(app => (
+        app.id === applicationId
+          ? { ...app, interview: res.data?.interview || { ...app.interview, attendance } }
+          : app
+      )));
+    } catch (error: any) {
+      toast.error(error?.response?.data?.message || 'Failed to record attendance');
     } finally {
       setActionLoading(false);
     }
@@ -982,12 +1732,18 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
       
       let response: any;
       
-      // The backend scheduleInterview uses updateOrCreate, so the same endpoint
-      // handles both new schedules and reschedules without needing a separate PATCH route.
-      const endpoint = `/recruitment/applications/${applicationId}/schedule-interview`;
+      const endpoint = isReschedule
+        ? `/recruitment/applications/${applicationId}/reschedule-interview`
+        : `/recruitment/applications/${applicationId}/schedule-interview`;
       response = await apiClient.post(endpoint, payload);
       
-      toast.success(isReschedule ? 'Interview rescheduled' : 'Interview scheduled');
+      toast.success(
+        response.data?.confirmation_email_sent === false
+          ? 'Interview schedule saved, but the applicant confirmation email could not be sent.'
+          : isReschedule
+          ? 'Interview rescheduled'
+          : 'Interview scheduled',
+      );
       setScheduleApp(null);
       setIsRescheduling(false);
       
@@ -1009,20 +1765,20 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
         return app;
       }));
 
+      applicationClient.invalidateCache();
       await fetchData();
     } catch (err: any) {
+      const normalizedError = normalizeApiError(err);
+
       // Extract error message from server response
-      // apiClient returns { status, message, data, errors }
-      const errorMessage = err.data?.message 
-        || err.data?.error 
-        || err.message 
+      const errorMessage = normalizedError.message
         || `Failed to ${isReschedule ? 'reschedule' : 'schedule'} interview`;
       
       // Log full error for debugging
       console.error('Interview scheduling error:', {
-        status: err.status,
-        data: err.data,
-        message: err.message,
+        status: normalizedError.status,
+        data: normalizedError.data,
+        message: normalizedError.message,
       });
       
       toast.error(errorMessage);
@@ -1057,35 +1813,44 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
   const daysInMonth  = getDaysInMonth(calYear, calMonth);
   const firstDaySlot = getFirstDayOfMonth(calYear, calMonth);
 
-  const interviewDays = useMemo(() => {
-    const s = new Set<number>();
-    applications.forEach((app) => {
-      if (app.interview?.scheduled_at) {
-        const d = new Date(app.interview.scheduled_at);
-        if (d.getFullYear() === calYear && d.getMonth() === calMonth) s.add(d.getDate());
-      }
-    });
-    return s;
-  }, [applications, calYear, calMonth]);
-
-  const selectedDayEvents = useMemo(() =>
-    applications
-      .filter((app) => {
-        if (!app.interview?.scheduled_at) return false;
-        const d = new Date(app.interview.scheduled_at);
-        return d.getFullYear() === calYear && d.getMonth() === calMonth && d.getDate() === selectedDay;
-      })
+  const calendarEvents = useMemo<CalendarEventItem[]>(() => {
+    const interviewEvents: CalendarEventItem[] = applications
+      .filter((app) => Boolean(app?.interview?.scheduled_at))
       .map((app) => ({
-        id: app.interview.id,
-        applicantName: getApplicantName(app),
+        id: `interview-${app.interview.id}`,
+        category: 'interview',
+        title: getApplicantName(app),
         date: app.interview.scheduled_at,
-        time: new Date(app.interview.scheduled_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        venue: app.interview.venue || "",
-        notes: app.interview.notes || "",
+        time: new Date(app.interview.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        venue: app.interview.venue || '',
+        notes: app.interview.notes || '',
         applicationId: app.id,
         applicationStatus: app.status,
-      })),
-    [applications, calYear, calMonth, selectedDay]);
+      }));
+
+    return [...interviewEvents, ...evaluationScheduleEvents];
+  }, [applications, evaluationScheduleEvents]);
+
+  const eventCategoriesByDay = useMemo(() => {
+    const map = new Map<number, Set<CalendarCategory>>();
+    calendarEvents.forEach((ev) => {
+      const d = new Date(ev.date);
+      if (Number.isNaN(d.getTime())) return;
+      if (d.getFullYear() !== calYear || d.getMonth() !== calMonth) return;
+      const day = d.getDate();
+      if (!map.has(day)) map.set(day, new Set<CalendarCategory>());
+      map.get(day)!.add(ev.category);
+    });
+    return map;
+  }, [calendarEvents, calYear, calMonth]);
+
+  const selectedDayEvents = useMemo(() =>
+    calendarEvents.filter((ev) => {
+      const d = new Date(ev.date);
+      return d.getFullYear() === calYear && d.getMonth() === calMonth && d.getDate() === selectedDay;
+    }),
+    [calendarEvents, calYear, calMonth, selectedDay]
+  );
 
   const displayedApps = useMemo(() => {
     const finalFilteredData = applications.filter((app) => {
@@ -1143,7 +1908,7 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
               ))}
             </div>
           ) : (
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "16px", width: "100%", boxSizing: "border-box" }}>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 w-full">
               {[
                 { label: "Pending Applications", val: pendingApplications, filterValue: "pending" },
                 { label: "Scheduled Interviews", val: scheduledApplications, filterValue: "scheduled" },
@@ -1162,11 +1927,25 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
           {/* Workflow Table Card */}
           {/* Table card: min-h-[620px] ensures it stretches to match calendar card height */}
           <div style={{ background: "#fff", borderRadius: 12, border: "1px solid #E5E7EB", boxShadow: "0 1px 8px rgba(0,0,0,0.06)", padding: "24px", boxSizing: "border-box", width: "100%", minHeight: "620px", display: "flex", flexDirection: "column" }}>
-            <h2 style={{ fontSize: 17, fontWeight: 700, color: "#0F172A", margin: "0 0 24px 0" }}>Application Workflow Pipeline</h2>
+            <div style={{ margin: "0 0 24px 0" }}>
+              <CardTitle className="text-[#880808]">Application Management</CardTitle>
+              <CardDescription>
+                Review applications, interview schedules, and decisions.
+              </CardDescription>
+            </div>
 
             {/* Status Filter and Search Bar */}
             <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 24, flexWrap: "wrap", flexShrink: 0 }}>
-              <div style={{ display: "flex", gap: 8, alignItems: "center", whiteSpace: "nowrap" }}>
+              <div style={{ position: "relative", width: "420px" }}>
+                <Search style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", width: 13, height: 13, color: "#94A3B8", pointerEvents: "none", zIndex: 10 }} />
+                <input
+                  type="text" value={search} onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search applicants..."
+                  style={{ ...inputStyle, width: "100%", paddingLeft: 36, height: 42, borderRadius: 10, border: "1px solid #CBD5E1", background: "#F8FAFC" }}
+                />
+              </div>
+
+              <div style={{ display: "flex", gap: 8, alignItems: "center", whiteSpace: "nowrap", marginLeft: "auto" }}>
                 <label style={{ fontSize: 12, fontWeight: 600, color: "#475569", whiteSpace: "nowrap" }}>Filter by Status:</label>
                 <select
                   value={statusFilter}
@@ -1194,23 +1973,21 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
                   <option value="disapproved">Rejected</option>
                 </select>
               </div>
-
-              <div style={{ position: "relative", marginLeft: "auto", width: "420px" }}>
-                <Search style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", width: 13, height: 13, color: "#94A3B8", pointerEvents: "none", zIndex: 10 }} />
-                <input
-                  type="text" value={search} onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search applicants..."
-                  style={{ ...inputStyle, width: "100%", paddingLeft: 36, height: 42, borderRadius: 10, border: "1px solid #CBD5E1", background: "#F8FAFC" }}
-                />
-              </div>
             </div>
 
             {loading ? <LoadingSkeleton /> : (
+            <div
+              style={{
+                width: "100%",
+                overflowY: "auto",
+                maxHeight: 560,
+              }}
+            >
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <thead>
                 <tr style={{ borderBottom: "1px solid #D5DCE5", background: "#EEF2F7" }}>
-                  {["Applicant", "Applied", "Status", "Actions"].map((col) => (
-                    <th key={col} style={{ padding: "14px 10px", textAlign: "left", fontSize: 14, fontWeight: 500, color: "#0F172A", paddingRight: col === "Actions" ? 10 : 10 }}>
+                  {["Applicant Name", "Applied", "Status", "Interview Recommendation", "Actions"].map((col) => (
+                    <th key={col} style={{ position: "sticky", top: 0, zIndex: 2, background: "#EEF2F7", padding: "14px 10px", textAlign: "left", fontSize: 14, fontWeight: 500, color: "#0F172A", paddingRight: col === "Actions" ? 10 : 10 }}>
                       {col}
                     </th>
                   ))}
@@ -1223,6 +2000,29 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
                   const appliedDate = (app.applied_at || app.appliedAt)
                     ? new Date(app.applied_at || app.appliedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
                     : "—";
+                  const isDecisionFinal = status === 'approved' || status === 'disapproved';
+                  const hasInterviewSchedule = Boolean(app?.interview?.scheduled_at);
+                  const interviewDueForDecision = hasInterviewSchedule && !isInterviewPending(app);
+                  const canScheduleInterview = !isDecisionFinal;
+                  const canDecideInterview = !isDecisionFinal
+                    && interviewDueForDecision
+                    && app.interview?.attendance === 'attended'
+                    && hasCompletedEvaluation(app)
+                    && ['accepted', 'accepted_probation'].includes(String(app?.interview?.evaluation?.recommendation ?? ''));
+                  const canRejectInterview = !isDecisionFinal
+                    && interviewDueForDecision
+                    && hasCompletedEvaluation(app);
+                  const canResendInvitation = status === 'approved';
+                  const isReschedule = hasValidInterviewSchedule(app);
+                  const actionButtonBaseStyle = {
+                    width: 44,
+                    height: 44,
+                    borderRadius: 10,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    transition: 'all 150ms ease',
+                  } as const;
 
                   return (
                     <tr key={app.id} style={{ borderBottom: "1px solid #E2E8F0" }}
@@ -1250,54 +2050,180 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
                         <span style={{ fontSize: 12, fontWeight: 600, background: badge.bg, color: badge.text, border: `1px solid ${badge.border}`, borderRadius: 999, padding: "4px 10px", whiteSpace: "nowrap" }}>
                           {badge.label}
                         </span>
+                        {app.email_delivery_status && (
+                          <div
+                            style={{
+                              marginTop: 6,
+                              fontSize: 11,
+                              color: app.email_delivery_status === 'failed' ? '#B91C1C' : '#15803D',
+                            }}
+                          >
+                            {app.email_delivery_status === 'failed'
+                              ? `${app.email_delivery_type === 'account_setup' ? 'Setup' : 'Applicant'} email failed`
+                              : 'Email sent'}
+                          </div>
+                        )}
+                      </td>
+                      <td
+                        onClick={() => setDetailApp(app)}
+                        style={{ padding: "16px 10px", fontSize: 13, color: "#334155", cursor: "pointer" }}
+                      >
+                        {INTERVIEW_RECOMMENDATION_LABELS[String(app?.interview?.evaluation?.recommendation ?? '')] ?? "—"}
+                        {app?.interview?.evaluation?.recommendation === 'not_qualified' && status !== 'disapproved' && status !== 'approved' && (
+                          <div style={{ marginTop: 4, fontSize: 11, color: "#B91C1C" }}>Evaluation recommends rejection</div>
+                        )}
+                        {app?.interview?.evaluation?.recommendation === 'waitlisted' && status !== 'disapproved' && status !== 'approved' && (
+                          <div style={{ marginTop: 4, fontSize: 11, color: "#92400E" }}>Set recommendation to Accepted to approve</div>
+                        )}
                       </td>
                       <td style={{ padding: "10px", minWidth: 170 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          {app.status !== 'approved' && app.status !== 'rejected' && (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 44px)', gap: 6, alignItems: 'center' }}>
                           <button
-                            title={app.status === 'interview_scheduled' || app.status === 'scheduled' ? 'Reschedule Interview' : 'Schedule Interview'}
-                            onClick={() => { setIsRescheduling(app.status === 'interview_scheduled' || app.status === 'scheduled'); setScheduleApp(app); }}
-                            style={{ width: 44, height: 44, borderRadius: 10, border: "1px solid #CBD5E1", background: "#F8FAFC", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
+                            title={
+                              !canScheduleInterview
+                                ? 'Interview decision already finalized'
+                                : isReschedule
+                                ? 'Reschedule Interview'
+                                : 'Schedule Interview'
+                            }
+                            onClick={() => {
+                              if (!canScheduleInterview) return;
+                              setIsRescheduling(isReschedule);
+                              setScheduleApp(app);
+                            }}
+                            disabled={!canScheduleInterview}
+                            style={{
+                              ...actionButtonBaseStyle,
+                              border: canScheduleInterview ? '1px solid #CBD5E1' : 'none',
+                              background: '#F8FAFC',
+                              opacity: canScheduleInterview ? 1 : 0.3,
+                              cursor: canScheduleInterview ? 'pointer' : 'not-allowed',
+                            }}
                           >
-                            <Calendar style={{ width: 16, height: 16, color: "#2563EB" }} />
+                            <Calendar style={{ width: 16, height: 16, color: '#2563EB' }} />
                           </button>
+
+                          <button
+                            title={
+                              isDecisionFinal
+                                ? 'Decision already finalized'
+                                : !hasInterviewSchedule
+                                ? 'No interview scheduled yet'
+                                : isInterviewPending(app)
+                                ? 'Interview date has not arrived yet'
+                                : !hasCompletedEvaluation(app)
+                                ? 'Complete the interview evaluation before deciding'
+                                : app.interview?.attendance !== 'attended'
+                                ? 'Record the applicant as attended before deciding'
+                                : !['accepted', 'accepted_probation'].includes(String(app?.interview?.evaluation?.recommendation ?? ''))
+                                ? 'Evaluation must recommend Accepted before approving'
+                                : 'Accept applicant'
+                            }
+                            onClick={() => {
+                              if (!canDecideInterview) return;
+                              setApproveApp(app);
+                            }}
+                            disabled={!canDecideInterview}
+                            onMouseEnter={(e) => {
+                              if (canDecideInterview) e.currentTarget.style.background = '#DCFCE7';
+                            }}
+                            onMouseLeave={(e) => {
+                              if (canDecideInterview) e.currentTarget.style.background = '#ECFDF5';
+                            }}
+                            style={{
+                              ...actionButtonBaseStyle,
+                              border: canDecideInterview ? '1px solid #86EFAC' : 'none',
+                              background: canDecideInterview ? '#ECFDF5' : '#F8FAFC',
+                              opacity: canDecideInterview ? 1 : 0.3,
+                              cursor: canDecideInterview ? 'pointer' : 'not-allowed',
+                            }}
+                          >
+                            <Check style={{ width: 16, height: 16, color: canDecideInterview ? '#15803D' : '#94A3B8' }} />
+                          </button>
+
+                          <button
+                            title={
+                              isDecisionFinal
+                                ? 'Decision already finalized'
+                                : !hasInterviewSchedule
+                                ? 'No interview scheduled yet'
+                                : isInterviewPending(app)
+                                ? 'Interview date has not arrived yet'
+                                : !hasCompletedEvaluation(app)
+                                ? 'Complete the interview evaluation before deciding'
+                                : 'Reject applicant'
+                            }
+                            onClick={() => {
+                              if (!canRejectInterview) return;
+                              setDenyApp(app);
+                            }}
+                            disabled={!canRejectInterview}
+                            onMouseEnter={(e) => {
+                              if (canRejectInterview) e.currentTarget.style.background = '#FEE2E2';
+                            }}
+                            onMouseLeave={(e) => {
+                              if (canRejectInterview) e.currentTarget.style.background = '#FEF2F2';
+                            }}
+                            style={{
+                              ...actionButtonBaseStyle,
+                              border: canRejectInterview ? '1px solid #FECACA' : 'none',
+                              background: canRejectInterview ? '#FEF2F2' : '#F8FAFC',
+                              opacity: canRejectInterview ? 1 : 0.3,
+                              cursor: canRejectInterview ? 'pointer' : 'not-allowed',
+                            }}
+                          >
+                            <X style={{ width: 16, height: 16, color: canRejectInterview ? '#B91C1C' : '#94A3B8' }} />
+                          </button>
+
+                          {canResendInvitation && (
+                            <button
+                              title="Send a new secure password setup link"
+                              aria-label={`Resend account setup link to ${getApplicantName(app)}`}
+                              onClick={() => setResendConfirmApp(app)}
+                              disabled={resendingInvitationId === Number(app.id)}
+                              style={{
+                                ...actionButtonBaseStyle,
+                                border: '1px solid #BFDBFE',
+                                background: '#EFF6FF',
+                                opacity: resendingInvitationId === Number(app.id) ? 0.5 : 1,
+                                cursor: resendingInvitationId === Number(app.id) ? 'wait' : 'pointer',
+                              }}
+                            >
+                              <Send style={{ width: 16, height: 16, color: '#1D4ED8' }} />
+                            </button>
                           )}
-                          <button
-                            title={isInterviewPending(app) ? 'Interview has not happened yet \u2014 cannot accept' : 'Accept applicant'}
-                            onClick={() => setApproveApp(app)}
-                            disabled={!app.interview?.id || !['pending', 'interview_scheduled', 'scheduled'].includes(app.status) || isInterviewPending(app)}
-                            style={{ width: 44, height: 44, borderRadius: 10, border: "1px solid #CBD5E1", background: "#F3F4F6", display: "flex", alignItems: "center", justifyContent: "center", cursor: (!app.interview?.id || !['pending', 'interview_scheduled', 'scheduled'].includes(app.status) || isInterviewPending(app)) ? "not-allowed" : "pointer", opacity: 1 }}
-                          >
-                            <Check style={{ width: 16, height: 16, color: "#9CA3AF" }} />
-                          </button>
-                          <button
-                            title={isInterviewPending(app) ? 'Interview has not happened yet \u2014 cannot reject' : 'Reject applicant'}
-                            onClick={() => setDenyApp(app)}
-                            disabled={!app.interview?.id || !['pending', 'interview_scheduled', 'scheduled'].includes(app.status) || isInterviewPending(app)}
-                            style={{ width: 44, height: 44, borderRadius: 10, border: "1px solid #CBD5E1", background: "#F3F4F6", display: "flex", alignItems: "center", justifyContent: "center", cursor: (!app.interview?.id || !['pending', 'interview_scheduled', 'scheduled'].includes(app.status) || isInterviewPending(app)) ? "not-allowed" : "pointer", opacity: 1 }}
-                          >
-                            <X style={{ width: 16, height: 16, color: "#9CA3AF" }} />
-                          </button>
                         </div>
                       </td>
                     </tr>
                   );
                 }) : (
                   <tr>
-                    <td colSpan={4} style={{ padding: "64px 0", textAlign: "center", fontSize: 13, color: "#CBD5E1" }}>
+                    <td colSpan={5} style={{ padding: "64px 0", textAlign: "center", fontSize: 13, color: "#CBD5E1" }}>
                       No applications match your criteria.
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
+            </div>
             )}
           </div>
         </div>
 
         {/* Right side: Calendar/Events - flex-1 stretches to parent height, min-h-[620px] matches table card */}
         <div style={{ background: "#fff", borderRadius: 12, border: "1px solid #E5E7EB", boxShadow: "0 1px 8px rgba(0,0,0,0.06)", padding: "24px", boxSizing: "border-box", minWidth: "320px", minHeight: "620px", height: "100%", display: "flex", flexDirection: "column" }}>
-          <h3 style={{ fontSize: 14, fontWeight: 700, color: "#0F172A", margin: "0 0 16px 0" }}>Interview Schedule</h3>
+          <h3 style={{ fontSize: 14, fontWeight: 700, color: "#0F172A", margin: "0 0 10px 0" }}>Interview & Evaluation Schedule</h3>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#475569' }}>
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#7A1E1E', display: 'inline-block' }} />Interview
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#475569' }}>
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#CA8A04', display: 'inline-block' }} />Trainee Final Evaluation
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#475569' }}>
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#2563EB', display: 'inline-block' }} />Member Renewal Evaluation
+            </div>
+          </div>
 
           {loading ? (
             <LoadingSkeleton />
@@ -1334,7 +2260,19 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
                         }}
                       >
                         {day}
-                        {day && interviewDays.has(day) && <div style={{ position: "absolute", bottom: 2, left: "50%", transform: "translateX(-50%)", width: 4, height: 4, borderRadius: "50%", background: isSelected ? "#7A1E1E" : isToday ? "#0EA5E9" : "#7A1E1E" }} />}
+                        {day && eventCategoriesByDay.has(day) && (
+                          <div style={{ position: 'absolute', bottom: 2, left: '50%', transform: 'translateX(-50%)', display: 'flex', gap: 2 }}>
+                            {eventCategoriesByDay.get(day)?.has('interview') && (
+                              <span style={{ width: 4, height: 4, borderRadius: '50%', background: '#7A1E1E', display: 'inline-block' }} />
+                            )}
+                            {eventCategoriesByDay.get(day)?.has('trainee-final-evaluation') && (
+                              <span style={{ width: 4, height: 4, borderRadius: '50%', background: '#CA8A04', display: 'inline-block' }} />
+                            )}
+                            {eventCategoriesByDay.get(day)?.has('member-renewal-evaluation') && (
+                              <span style={{ width: 4, height: 4, borderRadius: '50%', background: '#2563EB', display: 'inline-block' }} />
+                            )}
+                          </div>
+                        )}
                       </button>
                     );
                   })}
@@ -1347,28 +2285,132 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
               Schedule for {MONTH_NAMES[calMonth]} {selectedDay}
             </p>
             <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 220, overflowY: "auto" }}>
-              {selectedDayEvents.length > 0 ? selectedDayEvents.map((ev: any) => {
-                const isDone = ['approved', 'rejected', 'disapproved'].includes(ev.applicationStatus);
+              {selectedDayEvents.length > 0 ? selectedDayEvents.map((ev: CalendarEventItem) => {
+                const isInterview = ev.category === 'interview';
+                const isDone = (isInterview && ['approved', 'rejected', 'disapproved'].includes(String(ev.applicationStatus || '').toLowerCase())) || (!isInterview && ev.evaluated === true);
+                const targetApp = isInterview ? applications.find((a) => a.id === ev.applicationId) : null;
+                const canEvaluateEvent = targetApp ? isInterviewDue(targetApp) && ['pending', 'interview_scheduled', 'scheduled'].includes(targetApp.status) : false;
+                const categoryColor =
+                  ev.category === 'interview'
+                    ? '#7A1E1E'
+                    : ev.category === 'trainee-final-evaluation'
+                    ? '#CA8A04'
+                    : '#2563EB';
+                const categoryLabel =
+                  ev.category === 'interview'
+                    ? 'Interview'
+                    : ev.category === 'trainee-final-evaluation'
+                    ? 'Trainee Final Evaluation'
+                    : 'Member Renewal Evaluation';
+
+                const openEvaluationFromEvent = () => {
+                  const payload = { traineeId: ev.traineeId, userId: ev.userId, name: ev.title, term: ev.renewalTerm };
+                  if (ev.category === 'trainee-final-evaluation') {
+                    onOpenTraineeEvaluationFromCalendar?.(payload);
+                  } else {
+                    onOpenScholarRenewalFromCalendar?.(payload);
+                  }
+                };
+
                 return (
                   <div key={ev.id}
-                    onClick={() => setInterviewDetailsModal(ev)}
-                    style={{ background: isDone ? "#F1F5F9" : "#F8FAFC", borderRadius: 8, padding: "10px 12px", borderLeft: `3px solid ${isDone ? "#CBD5E1" : "#7A1E1E"}`, cursor: "pointer", opacity: isDone ? 0.7 : 1 }}
+                    onClick={isInterview || ev.category === 'trainee-final-evaluation' ? undefined : openEvaluationFromEvent}
+                    style={{ background: isDone ? "#F1F5F9" : "#F8FAFC", borderRadius: 8, padding: "10px 12px", borderLeft: `3px solid ${isDone ? "#CBD5E1" : categoryColor}`, cursor: isInterview || ev.category === 'trainee-final-evaluation' ? "default" : "pointer", opacity: isDone ? 0.7 : 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between" }}>
-                      <p style={{ fontSize: 13, fontWeight: 600, color: isDone ? "#94A3B8" : "#0F172A", margin: 0 }}>{ev.applicantName}</p>
-                      {isDone && <span style={{ fontSize: 10, color: "#94A3B8" }}>Done</span>}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between" }}>
+                        <p style={{ fontSize: 13, fontWeight: 600, color: isDone ? "#94A3B8" : "#0F172A", margin: 0 }}>{ev.title}</p>
+                        {isDone && <span style={{ fontSize: 10, color: "#94A3B8" }}>Done</span>}
+                      </div>
+                      <p style={{ fontSize: 10, color: categoryColor, margin: '2px 0 0', fontWeight: 700 }}>{categoryLabel}</p>
+                      <p style={{ fontSize: 11, color: "#64748B", margin: "2px 0 0" }}>{ev.time}</p>
+                      {ev.venue && (
+                        <div style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 4 }}>
+                          <MapPin style={{ width: 10, height: 10, color: "#94A3B8", flexShrink: 0 }} />
+                          <p style={{ fontSize: 11, color: "#64748B", margin: 0 }}>{ev.venue}</p>
+                        </div>
+                      )}
                     </div>
-                    <p style={{ fontSize: 11, color: "#64748B", margin: "2px 0 0" }}>{ev.time}</p>
-                    {ev.venue && (
-                      <div style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 4 }}>
-                        <MapPin style={{ width: 10, height: 10, color: "#94A3B8", flexShrink: 0 }} />
-                        <p style={{ fontSize: 11, color: "#64748B", margin: 0 }}>{ev.venue}</p>
+                    {/* Attendance & evaluate button area */}
+                    {isInterview && !isDone && canEvaluateEvent && targetApp && (
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 8, marginLeft: 12, width: 96, flexShrink: 0 }}>
+                        {!targetApp.interview?.attendance ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <button
+                              title="Mark as attended"
+                              disabled={actionLoading}
+                              onClick={(e) => { e.stopPropagation(); if (targetApp.interview?.id) handleRecordAttendance(targetApp.id, targetApp.interview.id, 'attended'); }}
+                              style={{ height: 26, width: '100%', fontSize: 11, fontWeight: 700, borderRadius: 6, border: '1px solid #A7F3D0', background: '#ECFDF5', color: '#065F46', cursor: 'pointer' }}
+                            >
+                              Attended
+                            </button>
+                            <button
+                              title="Mark as no-show"
+                              disabled={actionLoading}
+                              onClick={(e) => { e.stopPropagation(); if (targetApp.interview?.id) handleRecordAttendance(targetApp.id, targetApp.interview.id, 'no_show'); }}
+                              style={{ height: 26, width: '100%', fontSize: 11, fontWeight: 700, borderRadius: 6, border: '1px solid #FECACA', background: '#FEF2F2', color: '#7A1E1E', cursor: 'pointer' }}
+                            >
+                              No-show
+                            </button>
+                          </div>
+                        ) : (
+                          <div
+                            style={{
+                              height: 26,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              borderRadius: 6,
+                              fontSize: 11,
+                              fontWeight: 700,
+                              border: `1px solid ${targetApp.interview.attendance === 'attended' ? '#A7F3D0' : '#FECACA'}`,
+                              background: targetApp.interview.attendance === 'attended' ? '#ECFDF5' : '#FEF2F2',
+                              color: targetApp.interview.attendance === 'attended' ? '#065F46' : '#7A1E1E',
+                            }}
+                          >
+                            {targetApp.interview.attendance === 'attended' ? 'Attended' : 'No-show'}
+                          </div>
+                        )}
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+                          <button
+                            title={targetApp.interview?.attendance === 'attended' ? 'Evaluate interview' : 'Record attendance before evaluating'}
+                            disabled={targetApp.interview?.attendance !== 'attended'}
+                            onClick={(e) => { e.stopPropagation(); setEvaluationApp(targetApp); }}
+                            style={{ width: 44, height: 44, borderRadius: 10, border: '1px solid #FECACA', background: '#FEF2F2', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: targetApp.interview?.attendance === 'attended' ? 'pointer' : 'not-allowed', opacity: targetApp.interview?.attendance === 'attended' ? 1 : 0.4 }}
+                          >
+                            <FileText style={{ width: 16, height: 16, color: '#7A1E1E' }} />
+                          </button>
+                          <span
+                            style={{
+                              fontSize: 11,
+                              color: targetApp.interview?.outcome_notes ? '#065F46' : '#7A1E1E',
+                              fontWeight: 700,
+                            }}
+                          >
+                            {targetApp.interview?.outcome_notes ? 'Evaluated' : 'Evaluate'}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                    {!isInterview && (
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, marginLeft: 12 }}>
+                        <button
+                          title={ev.category === 'trainee-final-evaluation' ? 'Open trainee final evaluation' : 'Open member renewal evaluation'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEvaluationFromEvent();
+                          }}
+                          style={{ width: 44, height: 44, borderRadius: 10, border: "1px solid #CBD5E1", background: "#F8FAFC", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
+                        >
+                          <FileText style={{ width: 16, height: 16, color: categoryColor }} />
+                        </button>
+                        <span style={{ fontSize: 11, color: categoryColor, fontWeight: 700 }}>Evaluate</span>
                       </div>
                     )}
                   </div>
                 );
               }) : (
-                <p style={{ fontSize: 12, color: "#CBD5E1", margin: 0, padding: "6px 0" }}>No interviews scheduled for this day.</p>
+                <p style={{ fontSize: 12, color: "#CBD5E1", margin: 0, padding: "6px 0" }}>No interviews or evaluations scheduled for this day.</p>
               )}
             </div>
           </div>
@@ -1377,10 +2419,62 @@ export function DirectorRecruitmentTab({ onApprovalSuccess, interviewSchedules =
       </div>
 
       {scheduleApp && <ScheduleModal app={scheduleApp} onClose={() => { setScheduleApp(null); setIsRescheduling(false); }} onConfirm={(data) => handleScheduleInterview(scheduleApp.id, data, isRescheduling)} isLoading={actionLoading} isReschedule={isRescheduling} />}
+      <ConfirmDialog
+        open={Boolean(resendConfirmApp)}
+        title="Resend account setup link?"
+        description={resendConfirmApp ? `A secure password setup link will be emailed to ${getApplicantName(resendConfirmApp)}. Their current password stays the same.` : ''}
+        confirmLabel="Yes, Resend"
+        onCancel={() => setResendConfirmApp(null)}
+        onConfirm={() => {
+          const target = resendConfirmApp;
+          setResendConfirmApp(null);
+          if (target) void handleResendInvitation(Number(target.id));
+        }}
+      />
       {approveApp && <ApproveModal app={approveApp} onClose={() => setApproveApp(null)} onConfirm={(data) => handleApprove(approveApp.id, data)} isLoading={actionLoading} />}
       {denyApp && <DenyModal app={denyApp} onClose={() => setDenyApp(null)} onConfirm={(data) => handleReject(denyApp.id, data)} isLoading={actionLoading} />}
+      {evaluationApp && <EvaluationModal app={evaluationApp} open={Boolean(evaluationApp)} onOpenChange={(open) => { if (!open) setEvaluationApp(null); }} onSave={async (notes: string, evaluation) => {
+          if (!evaluationApp) return;
+          const interviewId = evaluationApp.interview?.id;
+          if (!interviewId) {
+            toast.error('Interview record not found');
+            return;
+          }
+          try {
+            setActionLoading(true);
+            const res = await apiClient.patch(`/recruitment/interviews/${interviewId}`, {
+              outcome_notes: notes,
+              evaluation,
+            });
+            toast.success(res.data?.message || 'Evaluation notes saved');
+
+            // Update local state: preserve all fields and update interview outcome_notes
+            setApplications(prev => prev.map(app => {
+              if (app.id === evaluationApp.id) {
+                return {
+                  ...app,
+                  interview: res.data?.interview || {
+                    ...app.interview,
+                    outcome_notes: notes,
+                    evaluation,
+                    completed_at: new Date().toISOString(),
+                  },
+                };
+              }
+              return app;
+            }));
+
+            window.sessionStorage.removeItem(evaluationDraftKey(evaluationApp.id));
+            setEvaluationApp(null);
+          } catch (err: any) {
+            const normalizedError = normalizeApiError(err);
+            console.error('Failed to save interview notes:', err);
+            toast.error(normalizedError.message || 'Failed to save evaluation notes');
+          } finally {
+            setActionLoading(false);
+          }
+        }} />}
       {detailApp && <ProfileModal app={detailApp} onClose={() => setDetailApp(null)} />}
-      {interviewDetailsModal && <InterviewDetailsModal interview={interviewDetailsModal} onClose={() => setInterviewDetailsModal(null)} />}
     </TabsContent>
   );
 }

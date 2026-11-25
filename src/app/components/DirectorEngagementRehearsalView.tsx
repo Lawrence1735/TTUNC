@@ -994,7 +994,7 @@ export function DirectorEngagementRehearsalView({
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
               <Card id="section-pending-engagements" className="border-[#e0e0e0]">
                 <CardHeader>
-                  <CardTitle className="text-[#7A1E1E]">Admin Engagements For Your Approval</CardTitle>
+                  <CardTitle className="text-[#880808]">Admin Engagements For Your Approval</CardTitle>
                   <CardDescription>Accept or reject engagements created by admin</CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -1199,7 +1199,7 @@ export function DirectorEngagementRehearsalView({
               <CardHeader>
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <CardTitle className="text-[#7A1E1E]">Accepted Engagements</CardTitle>
+                    <CardTitle className="text-[#880808]">Accepted Engagements</CardTitle>
                     <CardDescription>Upcoming/current engagements are shown first; past engagements are listed below.</CardDescription>
                   </div>
                   <div className="flex gap-2">
@@ -1229,7 +1229,7 @@ export function DirectorEngagementRehearsalView({
                   <ScrollArea className="h-[500px] pr-4">
                     {sortedAcceptedEngagements.length > 0 ? (
                     <div className="border rounded-lg overflow-hidden">
-                      <div className="hidden md:grid grid-cols-12 gap-2 bg-[#F8F9FA] border-b px-3 py-2 text-xs font-semibold text-[#6C757D]">
+                      <div className="hidden md:grid grid-cols-12 gap-2 bg-[#EEF2F7] border-b px-4 py-3 text-sm font-medium text-slate-800">
                         <div className="col-span-4">Event</div>
                         <div className="col-span-2">Date</div>
                         <div className="col-span-2">Time</div>
@@ -1683,7 +1683,7 @@ export function DirectorEngagementRehearsalView({
               <CardHeader>
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <CardTitle className="text-[#7A1E1E]">List of Rehearsals</CardTitle>
+                    <CardTitle className="text-[#880808]">List of Rehearsals</CardTitle>
                     <CardDescription>Upcoming rehearsals are shown first; past rehearsals are listed below.</CardDescription>
                   </div>
                   <div className="flex gap-2">
@@ -1713,7 +1713,7 @@ export function DirectorEngagementRehearsalView({
                 sortedRehearsals.length > 0 ? (
                   <ScrollArea className="h-[500px] pr-4">
                     <div className="border rounded-lg overflow-hidden">
-                      <div className="hidden md:grid grid-cols-12 gap-2 bg-[#F8F9FA] border-b px-3 py-2 text-xs font-semibold text-[#6C757D]">
+                      <div className="hidden md:grid grid-cols-12 gap-2 bg-[#EEF2F7] border-b px-4 py-3 text-sm font-medium text-slate-800">
                         <div className="col-span-4">Rehearsal</div>
                         <div className="col-span-2">Date</div>
                         <div className="col-span-2">Time</div>
