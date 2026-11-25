@@ -392,7 +392,6 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
     const performancePassed = row.attendance?.rate != null && row.attendance.met === true;
     const evaluationPassed = hasPassedRenewalEvaluation(row.renewalEvaluation);
 
-    if (gradePassed && performancePassed && evaluationPassed) return 'eligible';
     if (gradePassed && performancePassed) return 'eligible';
     if (evaluationPassed && gradePassed !== performancePassed) return 'conditional';
     if (gradePassed !== performancePassed) return 'conditional';

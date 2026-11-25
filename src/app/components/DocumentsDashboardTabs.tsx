@@ -127,7 +127,7 @@ export function DocumentsDashboard({ user, contentOnly, restrictToGroup, showExc
           return [];
         }),
         academicRecordService.list().catch((error: unknown) => {
-          toast.error(responseErrorMessage(error, 'Could not load Registrar grade records.'));
+          toast.error(responseErrorMessage(error, 'Could not load official grade records.'));
           return [];
         }),
         api.get<{ data: ScholarshipContract[] }>('scholarship/contracts')
@@ -153,10 +153,10 @@ export function DocumentsDashboard({ user, contentOnly, restrictToGroup, showExc
           category: 'renewal-document' as const,
           talentGroup,
           relatedTo: owner,
-          uploadedBy: record.importer?.name || 'Admin/Registrar',
+          uploadedBy: record.importer?.name || 'Official / Admin',
           uploadedDate: new Date(record.updated_at || record.created_at),
           description: `GPA: ${record.gpa == null ? '—' : Number(record.gpa).toFixed(2)}${subjectGrades ? ` · ${subjectGrades}` : ''}`,
-          tags: ['renewal', 'registrar grades', record.semester, String(record.year)],
+          tags: ['renewal', 'official grades', record.semester, String(record.year)],
           status: 'completed',
           academicRecord: {
             semester: record.semester,
@@ -304,7 +304,7 @@ export function DocumentsDashboard({ user, contentOnly, restrictToGroup, showExc
   }, [activeTab, engagementDocsLoaded, excuseDocsLoaded, showExcuseAttachments]);
 
   const categories = [
-    { value: 'renewal-document', label: 'Registrar Grade Records', icon: GraduationCap },
+    { value: 'renewal-document', label: 'Official Grade Records', icon: GraduationCap },
     { value: 'scholarship-contract', label: 'Scholarship Contracts', icon: FileSignature },
     { value: 'engagement-attachment', label: 'Engagement Attachments', icon: ClipboardCheck },
     { value: 'excuse-attachment', label: 'Excuse Attachments', icon: FileText },
@@ -653,9 +653,9 @@ export function DocumentsDashboard({ user, contentOnly, restrictToGroup, showExc
       return (
         <div className="text-center py-12">
           <GraduationCap className="h-12 w-12 text-[#6c757d] mx-auto mb-4" />
-          <p className="text-[#1a1a1a]">No Registrar grade records found</p>
+          <p className="text-[#1a1a1a]">No official grade records found</p>
           <p className="text-sm text-muted-foreground mt-1">
-            Import the grades CSV from the Registrar dashboard to show GPA and subject grades here.
+            Import the grades CSV from the SSFGO dashboard to show GWA and subject grades here.
           </p>
         </div>
       );
@@ -715,7 +715,7 @@ export function DocumentsDashboard({ user, contentOnly, restrictToGroup, showExc
           style={applicantStatLayout ? { gridTemplateColumns: 'repeat(4, 1fr)' } : undefined}
         >
           <DashboardQuickStatCard
-            label="Registrar Grade Records"
+            label="Official Grade Records"
             value={renewalDocuments}
             onClick={() => setActiveTab('renewal-document')}
           />
@@ -748,7 +748,7 @@ export function DocumentsDashboard({ user, contentOnly, restrictToGroup, showExc
               className={`shrink-0 whitespace-nowrap ${activeTab === 'renewal-document' ? 'bg-[#7A1E1E] text-white hover:bg-[#6A1919]' : 'border-[#E0E0E0] text-[#6C757D] hover:bg-[#F8F9FA]'}`}
             >
               <GraduationCap className="w-4 h-4 sm:mr-2" aria-hidden="true" />
-              <span className="hidden sm:inline">Registrar Grade Records</span>
+              <span className="hidden sm:inline">Official Grade Records</span>
             </Button>
             <Button
               variant={activeTab === 'scholarship-contract' ? 'default' : 'outline'}
@@ -808,7 +808,7 @@ export function DocumentsDashboard({ user, contentOnly, restrictToGroup, showExc
             ) : (
             <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
 
-              {/* Registrar Grade Records Tab */}
+              {/* Official Grade Records Tab */}
               <TabsContent value="renewal-document" className="space-y-4 min-h-[600px]">
                 <div className="flex flex-col sm:flex-row gap-4">
                   <SearchField value={searchTerm} onChange={setSearchTerm} placeholder="Search documents..." />
