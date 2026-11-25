@@ -202,8 +202,8 @@ export function RequirementsPage({ onBack, onApplyNow }: RequirementsPageProps) 
             </p>
             <ul className="text-sm text-[#7F1D1D] space-y-1 list-disc list-inside">
               <li>Nursing students are not eligible to participate due to clinical scheduling constraints.</li>
-              <li>Applicants must be currently enrolled and in good academic standing.</li>
-              <li>Scholars must keep a term GWA of 3.00 or better (1.0–5.0 scale, where 1.0 is highest and 3.0 is the passing cutoff), at least 75% event attendance, and passing evaluations to retain their scholarship.</li>
+              <li>Applicants must be currently enrolled at UNC and pass the audition/screening process. No grade or GWA requirement applies to applicants.</li>
+              <li>Scholarship retention (applies only after becoming a Scholar): maintain a term GWA of 3.00 or better (1.0–5.0 scale, where 1.0 is highest and 3.0 is the passing cutoff), at least 75% event attendance, and passing evaluations.</li>
               <li>Students under academic probation are temporarily ineligible until cleared.</li>
             </ul>
           </div>
