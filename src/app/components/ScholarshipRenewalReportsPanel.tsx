@@ -97,8 +97,6 @@ interface ScholarshipRenewalReportsPanelProps {
   onEvaluateScholar?: (userId: number) => void;
   // Bump to reload panel data, e.g. after an evaluation is saved.
   refreshKey?: number;
-  // Uses the applicant dashboard stat layout (four equal columns, 16px gap).
-  applicantStatLayout?: boolean;
   // Opens the evaluation drawer for this scholar in the latest term that includes them. Change nonce to re-trigger.
   focusScholar?: { userId: number; nonce: number; term?: { semester: string; year: number } } | null;
 }
@@ -132,7 +130,7 @@ function ProcessedProgress({ processed, total, label, ariaLabel }: { processed: 
 }
 
 
-export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluations: _evaluations = [], onDataChanged, term: controlledTerm, onTermChange, onEvaluateScholar, refreshKey, focusScholar, applicantStatLayout = false }: ScholarshipRenewalReportsPanelProps) {
+export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluations: _evaluations = [], onDataChanged, term: controlledTerm, onTermChange, onEvaluateScholar, refreshKey, focusScholar }: ScholarshipRenewalReportsPanelProps) {
   const [reports, setReports] = useState<RenewalReport[]>([]);
   const [gradeRequests, setGradeRequests] = useState<GradeRequest[]>([]);
   const [academicRecords, setAcademicRecords] = useState<any[]>([]);
@@ -599,7 +597,7 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
           <CardDescription>{loadingDescription}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 animate-pulse">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 lg:grid-cols-4">
             <div className="h-16 rounded-lg bg-[#F1F5F9]" />
             <div className="h-16 rounded-lg bg-[#F1F5F9]" />
             <div className="h-16 rounded-lg bg-[#F1F5F9]" />
@@ -650,8 +648,7 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
           })}
         </div>
         <div
-          className={applicantStatLayout ? 'grid gap-4 w-full' : 'grid grid-cols-2 gap-3 lg:grid-cols-4'}
-          style={applicantStatLayout ? { gridTemplateColumns: 'repeat(4, 1fr)' } : undefined}
+          className="grid grid-cols-1 sm:grid-cols-2 gap-4 lg:grid-cols-4"
           aria-label="Quick stats"
         >
           <DashboardQuickStatCard

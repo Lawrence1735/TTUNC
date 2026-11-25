@@ -861,8 +861,7 @@ export function AdminDashboard({
 
             {/* Stats Cards — Scholars by Talent Group */}
             <div
-              className="grid gap-4 w-full"
-              style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 w-full"
               role="list"
               aria-label="Scholars count by talent group"
             >
@@ -2121,7 +2120,6 @@ export function AdminDashboard({
 
             <ScholarshipRenewalReportsPanel
               role={user.role === 'cultural_arts_head' ? 'cultural_arts_head' : 'ssfgo'}
-              applicantStatLayout
             />
           </section>
         )}
@@ -2135,7 +2133,6 @@ export function AdminDashboard({
               onLogout={onLogout}
               onNavigateBack={() => setCurrentView('member-profile')}
               contentOnly={true}
-              applicantStatLayout
             />
           </section>
         )}

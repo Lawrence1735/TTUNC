@@ -947,7 +947,7 @@ export function DirectorEngagementRehearsalView({
       {activeTab === 'engagements' && (
         <>
           {/* Quick Stats */}
-          <div className="grid grid-cols-3 gap-4 w-full">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 w-full">
             <DashboardQuickStatCard
               label="Pending Director Decisions"
               value={adminForDirectorApproval.length}
@@ -1530,7 +1530,7 @@ export function DirectorEngagementRehearsalView({
       {activeTab === 'rehearsals' && (
         <>
           {/* Quick Stats */}
-          <div className="grid grid-cols-2 gap-4 w-full">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
             <DashboardQuickStatCard
               label="Total Rehearsals"
               value={rehearsals.length}

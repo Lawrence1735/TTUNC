@@ -35,8 +35,6 @@ interface DocumentsDashboardProps {
   contentOnly?: boolean;
   restrictToGroup?: string;
   showExcuseAttachments?: boolean;
-  // Uses the applicant dashboard stat layout (equal columns, 16px gap).
-  applicantStatLayout?: boolean;
 }
 
 interface Document {
@@ -73,7 +71,7 @@ const responseErrorMessage = (error: unknown, fallback: string) => (
     : fallback
 );
 
-export function DocumentsDashboard({ user, contentOnly, restrictToGroup, showExcuseAttachments = false, applicantStatLayout = false }: DocumentsDashboardProps) {
+export function DocumentsDashboard({ user, contentOnly, restrictToGroup, showExcuseAttachments = false }: DocumentsDashboardProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [groupFilter, setGroupFilter] = useState<string>('all');
   const [showPreviewDialog, setShowPreviewDialog] = useState(false);
@@ -711,8 +709,7 @@ export function DocumentsDashboard({ user, contentOnly, restrictToGroup, showExc
       <div className="space-y-4">
         {/* Quick Stats */}
         <div
-          className={applicantStatLayout ? 'grid gap-4 w-full' : `grid grid-cols-2 md:grid-cols-3 ${showExcuseAttachments ? 'xl:grid-cols-4' : 'xl:grid-cols-3'} gap-4`}
-          style={applicantStatLayout ? { gridTemplateColumns: 'repeat(4, 1fr)' } : undefined}
+          className={`grid grid-cols-1 gap-4 w-full ${showExcuseAttachments ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'}`}
         >
           <DashboardQuickStatCard
             label="Official Grade Records"
