@@ -2,110 +2,247 @@ import { useState, useEffect, useCallback, type ChangeEvent } from 'react';
 
 interface PsgcItem { code: string; name: string; }
 import engagementService from '../services/engagementService';
-import scholarshipService from '../services/scholarshipService';
 import { api } from '../services/api';
 import { Button } from './ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Badge } from './ui/badge';
 import { Input } from './ui/input';
+import { Label } from './ui/label';
+import { SearchField, FilterSelect } from './ui/search-filter';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { ScrollArea } from './ui/scroll-area';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { Textarea } from './ui/textarea';
 import { Checkbox } from './ui/checkbox';
+import { formatTermLabel } from '../services/SemesterService';
 import { toast } from 'sonner';
 import { 
   LogOut, 
   Users, 
   FileText, 
   Calendar,
-  Bell,
-  Search,
   User,
+  X,
   Plus,
   Clock,
   MapPin,
   CheckCircle,
   XCircle,
   GraduationCap,
-  Eye,
   Download,
   Upload,
   AlertCircle,
   Send,
-  Settings,
-  Lock
+  Lock,
+  Shield,
+  ChevronDown,
+  ChevronUp
 } from './ui/icons';
-import type { User as UserType, Application, Event, TrainingRecord, Announcement } from '../App';
+import type { User as UserType } from '../App';
 import { getTalentGroupColor, getTalentGroupName } from './ui/unc-colors';
 import { DocumentsDashboard } from './DocumentsDashboardTabs';
+import { Field, Section } from './TraineeDetailsDialog';
 import { Evaluation } from './DirectorDashboardEnhanced';
 import { DashboardQuickStatCard } from './ui/DashboardQuickStatCard';
+import { formatProfileDate } from '../utils/profileDates';
+import { ScholarshipRenewalReportsPanel } from './ScholarshipRenewalReportsPanel';
 import { 
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
 } from './ui/dropdown-menu';
 // ── Accessibility components (WCAG 2.1 AA / ISO 9241 / ISO 25010) ──────────────
-import { SkipToContent, EmptyState, ResponsiveTable } from './accessibility';
+import { SkipToContent, EmptyState } from './accessibility';
+import { DashboardTopBar } from './DashboardTopBar';
+
+const isInteractiveTarget = (target: EventTarget) =>
+  target instanceof Element && target.closest('button, a') !== null;
+
+const REPORT_EXCLUDED_STATUSES = ['rejected', 'cancelled'];
+
+const getLocalDateKey = (date: Date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+
+const getReportStatus = (event: any, todayKey: string) => {
+  const status = String(event.status ?? '');
+  if (status === 'completed') return { kind: 'completed', label: 'Completed', className: 'bg-[#00C950]' };
+  if (status.startsWith('pending_')) return { kind: 'awaiting', label: 'Awaiting approval', className: 'bg-amber-500' };
+  if (status === 'upcoming' && String(event.dateKey ?? '') < todayKey) {
+    return { kind: 'followUp', label: 'Needs follow-up', className: 'bg-red-600' };
+  }
+  if (status === 'upcoming') return { kind: 'upcoming', label: 'Upcoming', className: 'bg-[#7A1E1E]' };
+  return { kind: 'other', label: status || 'Unknown', className: 'bg-gray-500' };
+};
+
+const summarizeEngagements = (events: any[], todayKey: string) => {
+  const active = events.filter((e) => !REPORT_EXCLUDED_STATUSES.includes(String(e.status ?? '')));
+  const kinds = active.map((e) => getReportStatus(e, todayKey).kind);
+  const completed = kinds.filter((k) => k === 'completed').length;
+  const upcoming = kinds.filter((k) => k === 'upcoming').length;
+  const needsFollowUp = kinds.filter((k) => k === 'followUp').length;
+  const awaitingApproval = kinds.filter((k) => k === 'awaiting').length;
+  const due = completed + needsFollowUp;
+  return {
+    total: active.length,
+    completed,
+    upcoming,
+    needsFollowUp,
+    awaitingApproval,
+    completionRate: due > 0 ? Math.round((completed / due) * 100) : null,
+  };
+};
+
+const ExpandableEngagementAttachment = ({
+  engagementId,
+  attachmentIndex,
+  name,
+}: {
+  engagementId?: number;
+  attachmentIndex?: number;
+  name: string;
+}) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [hasFailed, setHasFailed] = useState(false);
+  const isPdf = name.toLowerCase().endsWith('.pdf');
+  const isImage = /\.(png|jpe?g|gif|webp)$/i.test(name);
+
+  useEffect(() => {
+    if (!isOpen || previewUrl || hasFailed || engagementId === undefined || attachmentIndex === undefined) {
+      return;
+    }
+    let active = true;
+    setIsLoading(true);
+    engagementService.downloadAttachment(engagementId, attachmentIndex)
+      .then((blob) => {
+        if (active) setPreviewUrl(URL.createObjectURL(blob));
+      })
+      .catch(() => {
+        if (active) setHasFailed(true);
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, previewUrl, hasFailed, engagementId, attachmentIndex]);
+
+  useEffect(() => () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
+
+  return (
+    <div className="mt-3 rounded border border-[#E0E0E0] bg-gray-50">
+      <button
+        type="button"
+        onClick={() => setIsOpen((open) => !open)}
+        aria-expanded={isOpen}
+        aria-label={`${isOpen ? 'Collapse' : 'Expand'} attachment: ${name}`}
+        className="w-full flex items-center justify-between gap-2 p-2 min-h-[44px] text-left rounded hover:bg-gray-100"
+      >
+        <span className="flex items-center gap-2 min-w-0">
+          <FileText className="w-3 h-3 shrink-0" aria-hidden="true" />
+          <span className="text-xs truncate">{name}</span>
+        </span>
+        {isOpen
+          ? <ChevronUp className="w-3 h-3 shrink-0" aria-hidden="true" />
+          : <ChevronDown className="w-3 h-3 shrink-0" aria-hidden="true" />}
+      </button>
+      {isOpen && (
+        <div className="p-2 border-t border-[#E0E0E0] space-y-2">
+          {isLoading && <p className="text-xs text-[#6C757D]">Loading attachment...</p>}
+          {hasFailed && <p className="text-xs text-[#6C757D]">Unable to load this attachment.</p>}
+          {previewUrl && isPdf && (
+            <iframe src={previewUrl} title={name} className="w-full h-72 bg-white border border-[#E0E0E0] rounded" />
+          )}
+          {previewUrl && isImage && (
+            <img src={previewUrl} alt={name} className="max-h-72 mx-auto rounded" />
+          )}
+          {previewUrl && !isPdf && !isImage && (
+            <p className="text-xs text-[#6C757D]">Preview is not available for this file type. Use Download to view it.</p>
+          )}
+          {previewUrl && (
+            <a
+              href={previewUrl}
+              download={name}
+              className="inline-flex items-center gap-1 text-xs text-[#7A1E1E] underline min-h-[44px]"
+            >
+              <Download className="w-3 h-3" aria-hidden="true" />
+              Download {name}
+            </a>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const stripAttireLine = (description?: string | null): string =>
+  String(description ?? '')
+    .split('\n')
+    .filter((line) => !/^\s*Attire:/i.test(line))
+    .join('\n')
+    .trim();
 
 interface AdminDashboardProps {
   user: UserType;
   onLogout: () => void;
-  applications: Application[];
   users: UserType[];
-  events: Event[];
-  announcements: Announcement[];
   evaluations?: Evaluation[];
-  onUpdateApplicationStatus: (applicationId: string, status: 'approved' | 'disapproved') => void;
   unreadNotifications?: number;
   onNotificationsClick?: () => void;
-  onViewChange?: (view: 'overview' | 'applications' | 'roster' | 'events' | 'documents' | 'reports' | 'settings', tab?: 'account' | 'security' | 'administration' | 'logout') => void;
+  onViewChange?: (view: 'overview' | 'applications' | 'roster' | 'events' | 'documents' | 'reports' | 'settings', tab?: 'account' | 'security' | 'administration' | 'academic-term' | 'logout') => void;
+  initialSection?: 'member-profile' | 'engagement' | 'scholarship' | 'documents';
 }
+
 
 export function AdminDashboard({ 
   user, 
   onLogout, 
   users, 
-  evaluations = [],
+  evaluations: _evaluations = [],
   unreadNotifications = 0,
   onNotificationsClick,
-  onViewChange
+  onViewChange,
+  initialSection
 }: AdminDashboardProps) {
-  const [currentView, setCurrentView] = useState<'member-profile' | 'engagement' | 'scholarship' | 'documents'>('member-profile');
-  const [engagementTab, setEngagementTab] = useState<'create' | 'requests' | 'events' | 'reports'>('create');
+  const [currentView, setCurrentView] = useState<'member-profile' | 'engagement' | 'scholarship' | 'documents'>(initialSection ?? 'member-profile');
+  const canManageEngagements = user.role === 'cultural_arts_head';
+  const roleDisplayName = user.role === 'ssfgo' ? 'SSFGO' : 'Cultural Arts Head';
+  const [engagementTab, setEngagementTab] = useState<'create' | 'requests' | 'events' | 'reports'>(canManageEngagements ? 'create' : 'events');
   const [searchTerm, setSearchTerm] = useState('');
   const [showLogoutConfirmation, setShowLogoutConfirmation] = useState(false);
   const [groupFilter, setGroupFilter] = useState<string>('all');
   const [selectedScholar, setSelectedScholar] = useState<UserType | null>(null);
   const [showScholarProfile, setShowScholarProfile] = useState(false);
   const [scholarProfileLoading, setScholarProfileLoading] = useState(false);
-  const [isEditingScholar, setIsEditingScholar] = useState(false);
-  const [scholarEditForm, setScholarEditForm] = useState({ name: '', phone: '', yearLevel: '', course: '', department: '', address: '', talentGroup: '' });
-  const [isSavingScholar, setIsSavingScholar] = useState(false);
   const [selectedEvent] = useState<any | null>(null);
   const [showEventDetails, setShowEventDetails] = useState(false);
   const [reportGroupFilter, setReportGroupFilter] = useState<string>('all');
+  const [reportDateOrder, setReportDateOrder] = useState<'nearest' | 'farthest'>('nearest');
   const [eventListFilter, setEventListFilter] = useState<'upcoming' | 'completed'>('upcoming');
-  
-  // Scholarship renewal state
-  const [selectedRenewal, setSelectedRenewal] = useState<any | null>(null);
-  const [showRenewalDetails, setShowRenewalDetails] = useState(false);
-  const [scholarshipGroupFilter, setScholarshipGroupFilter] = useState<string>('all');
-  const [renewalRows, setRenewalRows] = useState<any[]>([]);
-  const [renewalsLoading, setRenewalsLoading] = useState(false);
-  const [renewalReviewNotes, setRenewalReviewNotes] = useState('');
-  const [isReviewingRenewal, setIsReviewingRenewal] = useState(false);
+
+  useEffect(() => {
+    if (initialSection) {
+      setCurrentView(initialSection);
+    }
+  }, [initialSection]);
   
   // Form submission loading state
   const [isCreatingEngagement, setIsCreatingEngagement] = useState(false);
   
   // Attachment preview state
   const [showAttachmentPreview, setShowAttachmentPreview] = useState(false);
-  const [selectedAttachment, setSelectedAttachment] = useState<{ name: string; type: string } | null>(null);
+  const [selectedAttachment] = useState<{
+    name: string;
+    type: string;
+    engagementId?: number;
+    attachmentIndex?: number;
+  } | null>(null);
+  const [attachmentPreviewUrl, setAttachmentPreviewUrl] = useState<string | null>(null);
+  const [isAttachmentPreviewLoading, setIsAttachmentPreviewLoading] = useState(false);
   const [scholarConnections, setScholarConnections] = useState<{
     traineeProfile: any | null;
     evaluations: any[];
@@ -124,6 +261,92 @@ export function AdminDashboard({
     if (!value) return 'N/A';
     const parsed = new Date(value);
     return Number.isNaN(parsed.getTime()) ? 'N/A' : parsed.toLocaleDateString();
+  };
+
+  const rawApiUrl = (import.meta.env.VITE_API_URL ?? 'http://localhost:8000').replace(/\/+$/, '');
+  const backendOrigin = rawApiUrl.replace(/\/api\/v1$/i, '');
+  const toAbsoluteBackendUrl = (value?: string | null): string | undefined => {
+    const raw = String(value || '').trim();
+    if (!raw) return undefined;
+    if (/^https?:\/\//i.test(raw)) return raw;
+    if (raw.startsWith('/')) return `${backendOrigin}${raw}`;
+    return `${backendOrigin}/${raw}`;
+  };
+  const getScholarPhotoSrc = (scholar?: Partial<UserType> | null): string => {
+    const rawUrl = (scholar as any)?.profilePhotoUrl ?? (scholar as any)?.profile_photo_url;
+    const rawPath = (scholar as any)?.profilePhotoPath ?? (scholar as any)?.profile_photo_path;
+    return (
+      toAbsoluteBackendUrl(rawUrl) ||
+      (rawPath ? toAbsoluteBackendUrl(`/storage/${String(rawPath).replace(/^\/+/, '')}`) : '') ||
+      ''
+    );
+  };
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl: string | null = null;
+    setAttachmentPreviewUrl(null);
+
+    if (!showAttachmentPreview
+      || !selectedAttachment?.engagementId
+      || selectedAttachment.attachmentIndex === undefined) {
+      setIsAttachmentPreviewLoading(false);
+      return;
+    }
+
+    setIsAttachmentPreviewLoading(true);
+    engagementService.downloadAttachment(
+      selectedAttachment.engagementId,
+      selectedAttachment.attachmentIndex,
+    )
+      .then((blob) => {
+        const previewUrl = URL.createObjectURL(blob);
+        if (active) {
+          objectUrl = previewUrl;
+          setAttachmentPreviewUrl(previewUrl);
+        } else {
+          URL.revokeObjectURL(previewUrl);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          toast.error('Unable to load the event attachment.');
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setIsAttachmentPreviewLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [showAttachmentPreview, selectedAttachment]);
+
+  const getAgeFromBirthdate = (value?: string | null): number | null => {
+    if (!value) return null;
+    const birth = new Date(String(value).includes('T') ? String(value) : `${value}T00:00:00`);
+    if (Number.isNaN(birth.getTime())) return null;
+    const today = new Date();
+    if (birth > today) return null;
+    const hadBirthdayThisYear = today.getMonth() > birth.getMonth()
+      || (today.getMonth() === birth.getMonth() && today.getDate() >= birth.getDate());
+    return today.getFullYear() - birth.getFullYear() - (hadBirthdayThisYear ? 0 : 1);
+  };
+
+  const isAdminVisibleEvaluation = (evaluation: any): boolean => {
+    const evaluationType = String(evaluation?.evaluation_type ?? evaluation?.evaluationType ?? '').toLowerCase().trim();
+    const chapterNumber = Number(evaluation?.chapter_number ?? evaluation?.chapterNumber ?? 0);
+    const notes = String(evaluation?.notes ?? '').trim();
+
+    if (evaluationType === 'chapter' || chapterNumber > 0 || /\bchapter\s+\d+\b/i.test(notes)) return false;
+    return evaluationType === 'trainee_final'
+      || evaluationType === 'scholar_renewal'
+      || evaluationType === '';
   };
 
   // Fetch scholar profile data from backend
@@ -155,10 +378,18 @@ export function AdminDashboard({
           department: data.department ?? prev?.department,
           address: data.address ?? prev?.address,
           createdAt: data.created_at ?? prev?.createdAt,
+          profilePhotoPath: data.profile_photo_path ?? data.profilePhotoPath ?? (prev as any)?.profilePhotoPath,
+          profilePhotoUrl:
+            toAbsoluteBackendUrl(data.profile_photo_url ?? data.profilePhotoUrl) ??
+            ((data.profile_photo_path ?? data.profilePhotoPath)
+              ? toAbsoluteBackendUrl(`/storage/${String(data.profile_photo_path ?? data.profilePhotoPath).replace(/^\/+/, '')}`)
+              : (prev as any)?.profilePhotoUrl),
         } as UserType));
         setScholarConnections({
           traineeProfile: connections.trainee_profile ?? null,
-          evaluations: Array.isArray(connections.evaluations) ? connections.evaluations : [],
+          evaluations: Array.isArray(connections.evaluations)
+            ? connections.evaluations.filter(isAdminVisibleEvaluation)
+            : [],
           scholarshipRenewals: Array.isArray(connections.scholarship_renewals) ? connections.scholarship_renewals : [],
           documents: Array.isArray(connections.documents) ? connections.documents : [],
           engagements: Array.isArray(connections.engagements) ? connections.engagements : [],
@@ -168,19 +399,6 @@ export function AdminDashboard({
       console.error('Failed to fetch scholar profile:', err);
     } finally {
       setScholarProfileLoading(false);
-    }
-  };
-
-  const loadScholarshipRenewals = async () => {
-    setRenewalsLoading(true);
-    try {
-      const rows = await scholarshipService.getRenewals();
-      setRenewalRows(Array.isArray(rows) ? rows : []);
-    } catch (err) {
-      console.error('Failed to load scholarship renewals:', err);
-      toast.error('Failed to load scholarship renewals');
-    } finally {
-      setRenewalsLoading(false);
     }
   };
 
@@ -200,13 +418,14 @@ export function AdminDashboard({
     const now = new Date();
     return now.toTimeString().slice(0, 5);
   });
+  const [eventEndTime, setEventEndTime] = useState('');
   const [description, setDescription] = useState('');
   const [organizationName, setOrganizationName] = useState('');
   const [contactPerson, setContactPerson] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
-  const [attachments, setAttachments] = useState<Array<{ name: string; size: number; type: string }>>([]);
+  const [attachments, setAttachments] = useState<Array<{ name: string; size: number; type: string; file: File }>>([]);
 
   const getTodayDateValue = () => {
     const now = new Date();
@@ -338,6 +557,7 @@ export function AdminDashboard({
       name: file.name,
       size: file.size,
       type: file.type || 'application/octet-stream',
+      file,
     }));
 
     setAttachments((prev) => [...prev, ...mapped]);
@@ -388,9 +608,6 @@ export function AdminDashboard({
       case 'eventTime':
         if (!value) error = 'Time is required';
         break;
-      case 'description':
-        if (!value.trim()) error = 'Description is required';
-        break;
       case 'organizationName':
         if (!value.trim()) error = 'Organization Name is required';
         break;
@@ -410,6 +627,10 @@ export function AdminDashboard({
     }
     return error;
   };
+
+  const engagementEndTimeError = eventEndTime && eventTime && eventEndTime <= eventTime
+    ? 'End time must be after start time'
+    : '';
 
   const handleEngagementFieldBlur = (fieldName: string) => {
     setEngagementFormTouched(prev => ({ ...prev, [fieldName]: true }));
@@ -435,23 +656,58 @@ export function AdminDashboard({
 
   // Engagement requests from directors
   const [engagementRequests, setEngagementRequests] = useState<any[]>([]);
+  const [selectedEngagementRequest, setSelectedEngagementRequest] = useState<any | null>(null);
+  const [engagementAttendance, setEngagementAttendance] = useState<any[]>([]);
+  const [engagementAttendanceLoading, setEngagementAttendanceLoading] = useState(false);
+
+  useEffect(() => {
+    if (!selectedEngagementRequest) {
+      setEngagementAttendance([]);
+      return;
+    }
+    let cancelled = false;
+    setEngagementAttendanceLoading(true);
+    engagementService.getAttendance({ engagement_id: selectedEngagementRequest.id })
+      .then((rows) => { if (!cancelled) setEngagementAttendance(rows); })
+      .catch(() => { if (!cancelled) setEngagementAttendance([]); })
+      .finally(() => { if (!cancelled) setEngagementAttendanceLoading(false); });
+    return () => { cancelled = true; };
+  }, [selectedEngagementRequest]);
 
   const loadEngagementData = async () => {
     const data = await engagementService.getEngagements();
     const events = data.map((e: any) => ({
       id: String(e.id),
       eventName: e.event_name ?? e.title ?? '',
+      dateKey: String(e.date ?? '').slice(0, 10),
       date: e.date ? new Date(e.date).toLocaleDateString() : '',
-      time: e.time ?? '',
+      time: String(e.time ?? '').slice(0, 5),
+      endTime: String(e.end_time ?? '').slice(0, 5),
       venue: e.venue ?? '',
       organization: e.organization_name ?? e.requester_org ?? '',
       groups: e.talent_groups ?? [],
       description: e.description ?? '',
       status: e.status === 'scheduled' ? 'upcoming' : (e.status ?? 'upcoming'),
       attachment: Array.isArray(e.attachments) && e.attachments.length > 0
-        ? (typeof e.attachments[0] === 'string' ? e.attachments[0] : e.attachments[0]?.name)
+        ? (typeof e.attachments[0] === 'string'
+          ? String(e.attachments[0]).split('/').pop() || String(e.attachments[0])
+          : e.attachments[0]?.name)
         : undefined,
-      requestedBy: e.created_by ?? '',
+      attachmentEngagementId: Array.isArray(e.attachments) && e.attachments.length > 0 ? Number(e.id) : undefined,
+      attachmentIndex: Array.isArray(e.attachments) && e.attachments.length > 0
+        ? Number(e.attachments[0]?.attachment_index ?? 0)
+        : undefined,
+      attachmentList: Array.isArray(e.attachments)
+        ? e.attachments.map((a: any, i: number) => ({
+          name: typeof a === 'string' ? String(a).split('/').pop() || String(a) : String(a?.name ?? `Attachment ${i + 1}`),
+          index: Number(a?.attachment_index ?? i),
+        }))
+        : [],
+      requestedBy: e.contact_person ?? '',
+      eventType: e.type ?? '',
+      contactPerson: e.contact_person ?? '',
+      contactEmail: e.contact_email ?? '',
+      contactPhone: e.contact_phone ?? '',
     }));
 
     setCreatedEvents(events.filter((e: any) => e.status !== 'pending_admin_approval'));
@@ -461,142 +717,39 @@ export function AdminDashboard({
   const adminCreatedForDirectorDecision = createdEvents.filter(
     (event: any) => event.status === 'pending_director_approval'
   );
+  const [approvalGroupFilter, setApprovalGroupFilter] = useState<string>('all');
+  const [approvalDateOrder, setApprovalDateOrder] = useState<'nearest' | 'farthest'>('nearest');
+  const approvalTalentGroups = [
+    { key: 'marching-band', label: 'Marching Band' },
+    { key: 'majorettes', label: 'Majorettes' },
+    { key: 'glee-club', label: 'Glee Club' },
+    { key: 'dance-club', label: 'Dance Club' },
+  ];
+  const sortedAdminCreatedForDirectorDecision = adminCreatedForDirectorDecision
+    .filter((event: any) => approvalGroupFilter === 'all' || (event.groups ?? []).includes(approvalGroupFilter))
+    .sort((a: any, b: any) => {
+      const diff = String(a.dateKey).localeCompare(String(b.dateKey));
+      return approvalDateOrder === 'nearest' ? diff : -diff;
+    });
+
+  const reportTalentGroups = [
+    { key: 'marching-band', label: 'Marching Band' },
+    { key: 'majorettes',    label: 'Majorettes' },
+    { key: 'glee-club',     label: 'Glee Club' },
+    { key: 'dance-club',    label: 'Dance Club' },
+  ];
 
   useEffect(() => {
     loadEngagementData().catch(() => {
       toast.error('Failed to load engagements');
     });
-    loadScholarshipRenewals().catch(() => {
-      toast.error('Failed to load scholarship renewals');
-    });
+    // Poll so director status changes (e.g. marked completed) appear without a manual refresh.
+    const refreshTimer = window.setInterval(() => {
+      loadEngagementData().catch(() => {});
+    }, 30000);
+    return () => window.clearInterval(refreshTimer);
   }, []);
 
-  // Build scholarship renewal requests from backend renewal rows.
-  const scholarshipRenewals = renewalRows.map((renewal: any) => {
-    const userId = String(renewal?.user_id ?? renewal?.user?.id ?? '');
-    const scholar = users.find((u) => String(u.id) === userId);
-    const relatedEvaluations = evaluations
-      .filter((evaluation) => String(evaluation.traineeId) === userId)
-      .sort((a, b) => new Date(b.date as any).getTime() - new Date(a.date as any).getTime());
-    const latestEvaluation = relatedEvaluations[0];
-
-    const recommendation = latestEvaluation?.recommendForRenewal === true
-      ? 'Recommended for Renewal'
-      : latestEvaluation?.recommendForRenewal === false
-      ? 'Not Recommended'
-      : renewal?.status === 'approved'
-      ? 'Approved'
-      : renewal?.status === 'rejected'
-      ? 'Rejected'
-      : 'Pending Review';
-
-    return {
-      id: String(renewal?.id ?? ''),
-      scholarName: renewal?.user?.name || scholar?.name || 'Unknown Scholar',
-      studentId: renewal?.user?.student_id || scholar?.studentId || 'N/A',
-      talentGroup: renewal?.user?.talent_group || scholar?.talentGroup || '',
-      course: renewal?.user?.course || scholar?.course || 'N/A',
-      yearLevel: renewal?.user?.year_level || scholar?.yearLevel || 'N/A',
-      evaluationScore: latestEvaluation?.rating,
-      scholarshipPercentage: latestEvaluation?.scholarshipPercentage,
-      attendanceRate: latestEvaluation?.sectionA
-        ? Math.round((Number(latestEvaluation.sectionA.reportsRegularly || 0) / 5) * 100)
-        : undefined,
-      performanceRating: latestEvaluation?.adjectivalRating || 'N/A',
-      directorRemarks: latestEvaluation?.strengths || latestEvaluation?.notes || renewal?.review_notes || 'No remarks provided',
-      directorName: latestEvaluation?.ratedBy || 'Director',
-      academicGPA: Number(renewal?.gpa ?? 0),
-      submittedDate: renewal?.created_at ? new Date(renewal.created_at).toLocaleDateString() : 'N/A',
-      renewalRecommendation: recommendation,
-      trainingCompleted: Boolean(latestEvaluation),
-      documents: Array.isArray(renewal?.documents) ? renewal.documents : [],
-      status: renewal?.status || 'pending',
-      semester: renewal?.semester,
-      year: renewal?.year,
-      reviewedAt: renewal?.reviewed_at,
-      reviewNotes: renewal?.review_notes,
-      evaluation: latestEvaluation,
-    };
-  }).filter((row) => Boolean(row.id));
-
-  const handleApproveRequest = async (requestId: string) => {
-    try {
-      await engagementService.updateEngagement(requestId, { status: 'scheduled' });
-      await loadEngagementData();
-      toast.success('Engagement request approved and added to upcoming events!');
-    } catch {
-      toast.error('Failed to approve engagement request');
-    }
-  };
-
-  const handleDeclineRequest = async (requestId: string) => {
-    try {
-      await engagementService.updateEngagement(requestId, { status: 'rejected' });
-      await loadEngagementData();
-      toast.error('Engagement request declined');
-    } catch {
-      toast.error('Failed to decline engagement request');
-    }
-  };
-
-  const handleReviewRenewal = async (status: 'approved' | 'rejected') => {
-    if (!selectedRenewal?.id || isReviewingRenewal) return;
-
-    try {
-      setIsReviewingRenewal(true);
-      await scholarshipService.reviewRenewal(selectedRenewal.id, {
-        status,
-        review_notes: renewalReviewNotes.trim() || null,
-      });
-      await loadScholarshipRenewals();
-      setSelectedRenewal((prev: any) => prev ? ({
-        ...prev,
-        status,
-        reviewNotes: renewalReviewNotes.trim() || null,
-        reviewedAt: new Date().toISOString(),
-      }) : prev);
-      toast.success(status === 'approved' ? 'Renewal approved successfully' : 'Renewal rejected successfully');
-    } catch {
-      toast.error('Failed to update renewal status');
-    } finally {
-      setIsReviewingRenewal(false);
-    }
-  };
-
-  const handleUpdateScholar = async () => {
-    if (!selectedScholar?.id || isSavingScholar) return;
-    setIsSavingScholar(true);
-    try {
-      const payload: Record<string, string | null> = {};
-      if (scholarEditForm.name.trim())       payload.name         = scholarEditForm.name.trim();
-      if (scholarEditForm.phone.trim())      payload.phone        = scholarEditForm.phone.trim();
-      if (scholarEditForm.yearLevel.trim())  payload.year_level   = scholarEditForm.yearLevel.trim();
-      if (scholarEditForm.course.trim())     payload.course       = scholarEditForm.course.trim();
-      if (scholarEditForm.department.trim()) payload.department   = scholarEditForm.department.trim();
-      if (scholarEditForm.address.trim())    payload.address      = scholarEditForm.address.trim();
-      if (scholarEditForm.talentGroup)       payload.talent_group = scholarEditForm.talentGroup;
-      const response = await api.patch<{ data: any }>(`users/${selectedScholar.id}`, payload);
-      const updated = response.data?.data;
-      if (updated) {
-        setSelectedScholar(prev => prev ? ({
-          ...prev,
-          name:        updated.name         ?? prev.name,
-          phone:       updated.phone        ?? prev.phone,
-          yearLevel:   updated.year_level   ?? prev.yearLevel,
-          course:      updated.course       ?? prev.course,
-          department:  updated.department   ?? prev.department,
-          address:     updated.address      ?? prev.address,
-          talentGroup: updated.talent_group ?? prev.talentGroup,
-        }) : prev);
-      }
-      toast.success('Scholar profile updated');
-      setIsEditingScholar(false);
-    } catch {
-      toast.error('Failed to update scholar profile');
-    } finally {
-      setIsSavingScholar(false);
-    }
-  };
 
   // Filter scholars
   const scholars = users.filter(u => u.role === 'scholar');
@@ -616,15 +769,8 @@ export function AdminDashboard({
     return acc;
   }, {} as Record<string, UserType[]>);
 
-  const tableSearchInputClass =
-    'h-[42px] rounded-[10px] border border-[#CBD5E1] bg-[#F8FAFC] text-[#0F172A] placeholder:text-[#94A3B8] focus-visible:ring-2 focus-visible:ring-[#CBD5E1] focus-visible:border-[#94A3B8]';
-
-  const tableSelectTriggerClass =
-    'border border-[#CBD5E1] bg-[#F8FAFC] rounded-[10px] h-[42px] text-[#0F172A] focus-visible:ring-2 focus-visible:ring-[#CBD5E1] focus-visible:border-[#94A3B8]';
   const directorCardClass = 'bg-white border-[1.6px] border-[#E0E0E0] shadow-md rounded-lg';
   const directorInteractiveCardClass = 'bg-white border-[1.6px] border-[#E0E0E0] shadow-md rounded-lg cursor-pointer hover:shadow-lg hover:border-[#7A1E1E] transition-all focus:outline-none focus:ring-2 focus:ring-[#7A1E1E]';
-
-
 
   return (
     <div className="min-h-screen bg-[#F8F9FA]">
@@ -632,75 +778,37 @@ export function AdminDashboard({
       <SkipToContent />
 
       {/* ── Header ────────────────────────────────────────────────────────────── */}
-      <header className="h-20 bg-white border-b border-[#E2E8F0] sticky top-0 z-50 flex items-center" role="banner">
-        <div className="w-full max-w-[1440px] mx-auto px-4 md:px-[70px] flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div>
-              <div className="text-xl leading-tight">
-                <span className="font-bold text-[#0F172A]">Talent</span>
-                <span className="text-[#0F172A]">Track</span>
-                <span className="font-bold text-[#7A1E1E]">UNC</span>
-              </div>
-              <p className="text-xs text-[#64748B] mt-0.5">Admin Dashboard</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <button
-              className="relative h-9 w-9 rounded-lg border border-[#E2E8F0] bg-white text-[#475569] hover:text-[#7A1E1E] hover:border-[#7A1E1E] transition-colors duration-150 flex items-center justify-center"
-              onClick={onNotificationsClick}
-              aria-label={
-                unreadNotifications > 0
-                  ? `Notifications — ${unreadNotifications} unread`
-                  : 'Notifications — no unread'
-              }
-            >
-              <Bell className="w-4 h-4" aria-hidden="true" />
-              {unreadNotifications > 0 && (
-                <span className="absolute -top-1 -right-1 h-4 w-4 flex items-center justify-center rounded-full bg-[#7A1E1E] text-white text-[9px] font-bold" aria-hidden="true">
-                  {unreadNotifications}
-                </span>
-              )}
-            </button>
-
-            <div className="hidden md:flex items-center gap-2.5 pl-3 border-l border-[#E2E8F0]">
-              <div className="w-8 h-8 rounded-full bg-[#F9EAEA] border border-[#7A1E1E]/20 flex items-center justify-center flex-shrink-0">
-                <User className="w-4 h-4 text-[#7A1E1E]" aria-hidden="true" />
-              </div>
-              <div className="text-right">
-                <p className="text-[13px] font-semibold text-[#0F172A] leading-tight">{user.name}</p>
-                <p className="text-[11px] text-[#64748B] leading-none mt-0.5">Admin</p>
-              </div>
-            </div>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  className="flex items-center gap-1.5 border border-[#7A1E1E] rounded-lg px-3 py-1.5 text-sm font-medium text-[#7A1E1E] hover:bg-[#7A1E1E] hover:text-white transition-colors duration-200"
-                  aria-label="Open settings menu"
-                >
-                  <Settings className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Settings</span>
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuLabel>My Account</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => onViewChange?.('settings', 'account')}>
-                  <User className="w-4 h-4 mr-2" aria-hidden="true" />Account Settings
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => onViewChange?.('settings', 'security')}>
-                  <Lock className="w-4 h-4 mr-2" aria-hidden="true" />Security
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => setShowLogoutConfirmation(true)} variant="destructive">
-                  <LogOut className="w-4 h-4 mr-2" aria-hidden="true" />Logout
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </div>
-      </header>
+      <DashboardTopBar
+        subtitle={`${roleDisplayName} Dashboard`}
+        userName={user.display_name ?? user.name}
+        userRoleLabel={roleDisplayName}
+        unreadNotifications={unreadNotifications}
+        onNotificationsClick={onNotificationsClick}
+        menuContent={
+          <>
+            <DropdownMenuLabel>Settings</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => onViewChange?.('settings', 'account')}>
+              <User className="w-4 h-4 mr-2" aria-hidden="true" />Account Settings
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => onViewChange?.('settings', 'security')}>
+              <Lock className="w-4 h-4 mr-2" aria-hidden="true" />Security
+            </DropdownMenuItem>
+            {user.role === 'ssfgo' && (
+              <DropdownMenuItem onClick={() => onViewChange?.('settings', 'academic-term')}>
+                <Calendar className="w-4 h-4 mr-2" aria-hidden="true" />Academic Term
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onClick={() => onViewChange?.('settings', 'administration')}>
+              <Shield className="w-4 h-4 mr-2" aria-hidden="true" />Administration
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => setShowLogoutConfirmation(true)} variant="destructive">
+              <LogOut className="w-4 h-4 mr-2" aria-hidden="true" />Logout
+            </DropdownMenuItem>
+          </>
+        }
+      />
 
       {/* ── Dashboard Navigation ───────────────────────────────────────────────── */}
       <nav className="bg-white border-b border-[#E2E8F0]" aria-label="Admin dashboard sections">
@@ -752,7 +860,8 @@ export function AdminDashboard({
 
             {/* Stats Cards — Scholars by Talent Group */}
             <div
-              className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4"
+              className="grid gap-4 w-full"
+              style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}
               role="list"
               aria-label="Scholars count by talent group"
             >
@@ -764,29 +873,15 @@ export function AdminDashboard({
               ].map(({ key, label }) => {
                 const count = scholars.filter(s => s.talentGroup === key).length;
                 return (
-                  <Card
+                  <DashboardQuickStatCard
                     key={key}
-                    role="listitem"
-                    className={directorInteractiveCardClass}
+                    label={label}
+                    value={count}
                     onClick={() => {
                       setGroupFilter(key);
                       toast.info(`${count} scholars in ${label}`);
                     }}
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setGroupFilter(key);
-                        toast.info(`${count} scholars in ${label}`);
-                      }
-                    }}
-                    aria-label={`${label}: ${count} scholars. Activate to filter list.`}
-                  >
-                    <CardContent className="p-2 sm:p-2">
-                  <p className="text-[10px] sm:text-[10px] text-[#6C757D] leading-tight">{label}</p>
-                  <p className="text-[#1A1A1A] text-[12px] sm:text-[14px] leading-tight font-bold">{count}</p>
-                </CardContent>
-                  </Card>
+                  />
                 );
               })}
             </div>
@@ -804,35 +899,26 @@ export function AdminDashboard({
                 
                 {/* Search and Filter */}
                 <div className="flex flex-col sm:flex-row gap-2 mt-4">
-                  <div className="flex-1 relative">
-                    <label htmlFor="scholars-search" className="sr-only">
-                      Search scholars by name, email, or student ID
-                    </label>
-                    <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-[#6C757D] pointer-events-none z-10" aria-hidden="true" />
-                    <Input
-                      id="scholars-search"
-                      placeholder="Search scholars..."
-                      className={`${tableSearchInputClass} pl-11 pr-4 py-[12px]`}
-                      style={{ paddingLeft: '2.75rem' }}
-                      value={searchTerm}
-                      onChange={(e) => setSearchTerm(e.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="scholars-group-filter" className="sr-only">Filter scholars by talent group</label>
-                    <Select value={groupFilter} onValueChange={setGroupFilter}>
-                      <SelectTrigger id="scholars-group-filter" className={`w-full sm:w-[180px] ${tableSelectTriggerClass}`} aria-label="Filter scholars by talent group">
-                        <SelectValue placeholder="Filter by group" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">All Groups</SelectItem>
-                        <SelectItem value="marching-band">Marching Band</SelectItem>
-                        <SelectItem value="majorettes">Majorettes</SelectItem>
-                        <SelectItem value="glee-club">Glee Club</SelectItem>
-                        <SelectItem value="dance-club">Dance Club</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <SearchField
+                    id="scholars-search"
+                    value={searchTerm}
+                    onChange={setSearchTerm}
+                    placeholder="Search scholars..."
+                    ariaLabel="Search scholars by name, email, or student ID"
+                  />
+                  <FilterSelect
+                    id="scholars-group-filter"
+                    label="Filter by Group:"
+                    value={groupFilter}
+                    onChange={setGroupFilter}
+                    options={[
+                      { value: 'all', label: 'All Groups' },
+                      { value: 'marching-band', label: 'Marching Band' },
+                      { value: 'majorettes', label: 'Majorettes' },
+                      { value: 'glee-club', label: 'Glee Club' },
+                      { value: 'dance-club', label: 'Dance Club' },
+                    ]}
+                  />
                 </div>
               </CardHeader>
               <CardContent>
@@ -919,7 +1005,8 @@ export function AdminDashboard({
 
             {/* Stats Cards */}
             <div
-              className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-4"
+              className="grid gap-4 w-full"
+              style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}
               role="list"
               aria-label="Engagement statistics"
             >
@@ -931,11 +1018,13 @@ export function AdminDashboard({
                   setEventListFilter('upcoming');
                 }}
               />
-              <DashboardQuickStatCard
-                label="Pending Requests"
-                value={engagementRequests.length}
-                onClick={() => setEngagementTab('requests')}
-              />
+              {canManageEngagements && (
+                <DashboardQuickStatCard
+                  label="Pending Requests"
+                  value={engagementRequests.length}
+                  onClick={() => setEngagementTab('requests')}
+                />
+              )}
               <DashboardQuickStatCard
                 label="Completed Events"
                 value={createdEvents.filter(e => e.status === 'completed').length}
@@ -957,7 +1046,9 @@ export function AdminDashboard({
                 { key: 'requests', label: 'Approval Queues',      Icon: Clock },
                 { key: 'events',   label: 'List of Engagements',  Icon: Calendar },
                 { key: 'reports',  label: 'Engagement Reports',   Icon: FileText },
-              ].map(({ key, label, Icon }) => (
+              ]
+                .filter(({ key }) => canManageEngagements || (key !== 'create' && key !== 'requests'))
+                .map(({ key, label, Icon }) => (
                 <Button
                   key={key}
                   role="tab"
@@ -982,13 +1073,11 @@ export function AdminDashboard({
               <Card
                 id="engagement-create-panel"
                 role="tabpanel"
-                className={directorCardClass}
+                className="border-[#e0e0e0]"
               >
                 <CardHeader>
                   <CardTitle className="text-[#7A1E1E]">Create Engagement Request</CardTitle>
-                  <CardDescription className="text-[#6C757D] text-[13px] leading-[20px]">
-                    Schedule a new engagement event
-                  </CardDescription>
+                  <CardDescription>Submit a new performance opportunity for admin approval</CardDescription>
                 </CardHeader>
                 <CardContent>
                   <form
@@ -996,21 +1085,21 @@ export function AdminDashboard({
                     onSubmit={(e) => e.preventDefault()}
                     noValidate
                   >
-                    <div className="space-y-4">
+                    <div className="space-y-5">
                       {/* Event Name */}
-                      <div>
-                        <label htmlFor="event-name" className="text-[#1A1A1A] text-[14px] mb-2 block">
-                          Event Name <span className="text-red-600" aria-hidden="true">*</span>
+                      <div className="space-y-2">
+                        <Label htmlFor="event-name">
+                          Event Name <span aria-hidden="true">*</span>
                           <span className="sr-only">(required)</span>
-                        </label>
+                        </Label>
                         <Input
                           id="event-name"
-                          placeholder="Enter event name"
-                          className={`bg-white ${
+                          placeholder="e.g., Regional Arts Competition"
+                          className={
                             engagementFormTouched.eventName && engagementFormErrors.eventName
-                              ? 'border-red-600 border-2 focus:border-red-600 focus:ring-red-600'
-                              : 'border-[#D1D5DC]'
-                          }`}
+                              ? 'border-red-600 ring-1 ring-red-500/30'
+                              : ''
+                          }
                           value={eventName}
                           onChange={(e) => {
                             setEventName(e.target.value);
@@ -1021,39 +1110,39 @@ export function AdminDashboard({
                           onBlur={() => handleEngagementFieldBlur('eventName')}
                           required
                           aria-required="true"
-                          aria-invalid={engagementFormTouched.eventName && !!engagementFormErrors.eventName}
+                          aria-invalid={(engagementFormTouched.eventName && !!engagementFormErrors.eventName) || undefined}
                           aria-describedby={engagementFormErrors.eventName ? 'event-name-error' : undefined}
                         />
                         {engagementFormTouched.eventName && engagementFormErrors.eventName && (
-                          <p id="event-name-error" role="alert" className="text-red-600 text-[12px] mt-1">{engagementFormErrors.eventName}</p>
+                          <p id="event-name-error" role="alert" className="text-red-500 text-xs">{engagementFormErrors.eventName}</p>
                         )}
                       </div>
 
                       {/* Event Type */}
-                      <div>
-                        <label htmlFor="event-type" className="text-[#1A1A1A] text-[14px] mb-2 block">
-                          Event Type <span className="text-red-600" aria-hidden="true">*</span>
-                        </label>
-                        <select
-                          id="event-type"
+                      <div className="space-y-2">
+                        <Label htmlFor="event-type">
+                          Event Type <span aria-hidden="true">*</span>
+                        </Label>
+                        <Select
                           value={eventType}
-                          onChange={(e) => setEventType(e.target.value as 'performance' | 'workshop' | 'competition' | 'rehearsal')}
-                          className="w-full border border-[#D1D5DC] rounded-md px-3 py-2 bg-white"
-                          required
-                          aria-required="true"
+                          onValueChange={(value) => setEventType(value as 'performance' | 'workshop' | 'competition' | 'rehearsal')}
                         >
-                          <option value="performance">Performance</option>
-                          <option value="workshop">Workshop</option>
-                          <option value="competition">Competition</option>
-                          <option value="rehearsal">Rehearsal</option>
-                        </select>
+                          <SelectTrigger id="event-type" className="h-10 text-sm border-2 border-gray-200" aria-required="true">
+                            <SelectValue placeholder="Select" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="performance">Performance</SelectItem>
+                            <SelectItem value="workshop">Workshop</SelectItem>
+                            <SelectItem value="competition">Competition</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
 
                       {/* Venue — PSGC cascading picker */}
-                      <div>
-                        <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                          Venue <span style={{ color: '#DC2626' }} aria-hidden="true">*</span>
-                        </label>
+                      <div className="space-y-2">
+                        <Label>
+                          Venue <span aria-hidden="true">*</span>
+                        </Label>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           {/* Region */}
                           <div className="space-y-1">
@@ -1137,23 +1226,16 @@ export function AdminDashboard({
                         )}
                       </div>
 
-                      {/* Date + Time */}
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
-                        <div>
-                          <label htmlFor="event-date" style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                            Date <span style={{ color: '#DC2626' }} aria-hidden="true">*</span>
-                          </label>
+                      {/* Date + Start Time + End Time */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="space-y-2">
+                          <Label htmlFor="event-date">
+                            Date <span aria-hidden="true">*</span>
+                          </Label>
                           <Input
                             id="event-date"
                             type="date"
                             min={getTodayDateValue()}
-                            style={{
-                              width: '100%', height: 40, padding: '0 12px',
-                              fontSize: 14, color: '#0F172A',
-                              border: '1px solid #E2E8F0', borderRadius: 8,
-                              outline: 'none', background: '#F8FAFC',
-                              boxSizing: 'border-box', colorScheme: 'light'
-                            }}
                             value={eventDate}
                             onChange={(e) => {
                               setEventDate(e.target.value);
@@ -1162,29 +1244,23 @@ export function AdminDashboard({
                               }
                             }}
                             onBlur={() => handleEngagementFieldBlur('eventDate')}
+                            className={engagementFormTouched.eventDate && engagementFormErrors.eventDate ? 'border-red-600 ring-1 ring-red-500/30' : ''}
                             required
                             aria-required="true"
-                            aria-invalid={engagementFormTouched.eventDate && !!engagementFormErrors.eventDate}
+                            aria-invalid={(engagementFormTouched.eventDate && !!engagementFormErrors.eventDate) || undefined}
                             aria-describedby={engagementFormErrors.eventDate ? 'event-date-error' : undefined}
                           />
                           {engagementFormTouched.eventDate && engagementFormErrors.eventDate && (
-                            <p id="event-date-error" role="alert" className="text-red-600 text-[12px] mt-1">{engagementFormErrors.eventDate}</p>
+                            <p id="event-date-error" role="alert" className="text-red-500 text-xs">{engagementFormErrors.eventDate}</p>
                           )}
                         </div>
-                        <div>
-                          <label htmlFor="event-time" style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                            Time <span style={{ color: '#DC2626' }} aria-hidden="true">*</span>
-                          </label>
+                        <div className="space-y-2">
+                          <Label htmlFor="event-time">
+                            Start Time <span aria-hidden="true">*</span>
+                          </Label>
                           <Input
                             id="event-time"
                             type="time"
-                            style={{
-                              width: '100%', height: 40, padding: '0 12px',
-                              fontSize: 14, color: '#0F172A',
-                              border: '1px solid #E2E8F0', borderRadius: 8,
-                              outline: 'none', background: '#F8FAFC',
-                              boxSizing: 'border-box', colorScheme: 'light'
-                            }}
                             value={eventTime}
                             onChange={(e) => {
                               setEventTime(e.target.value);
@@ -1193,32 +1269,43 @@ export function AdminDashboard({
                               }
                             }}
                             onBlur={() => handleEngagementFieldBlur('eventTime')}
-                            required
-                            aria-required="true"
-                            aria-invalid={engagementFormTouched.eventTime && !!engagementFormErrors.eventTime}
+                            className={engagementFormTouched.eventTime && engagementFormErrors.eventTime ? 'border-red-600 ring-1 ring-red-500/30' : ''}
+                            aria-invalid={(engagementFormTouched.eventTime && !!engagementFormErrors.eventTime) || undefined}
                             aria-describedby={engagementFormErrors.eventTime ? 'event-time-error' : undefined}
                           />
                           {engagementFormTouched.eventTime && engagementFormErrors.eventTime && (
-                            <p id="event-time-error" role="alert" className="text-red-600 text-[12px] mt-1">{engagementFormErrors.eventTime}</p>
+                            <p id="event-time-error" role="alert" className="text-red-500 text-xs">{engagementFormErrors.eventTime}</p>
+                          )}
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="event-end-time">
+                            End Time <span className="text-muted-foreground font-normal">(optional)</span>
+                          </Label>
+                          <Input
+                            id="event-end-time"
+                            type="time"
+                            className={engagementEndTimeError ? 'border-red-600 ring-1 ring-red-500/30' : ''}
+                            value={eventEndTime}
+                            onChange={(e) => setEventEndTime(e.target.value)}
+                            aria-invalid={!!engagementEndTimeError || undefined}
+                            aria-describedby={engagementEndTimeError ? 'event-end-time-error' : undefined}
+                          />
+                          {engagementEndTimeError && (
+                            <p id="event-end-time-error" role="alert" className="text-red-500 text-xs">{engagementEndTimeError}</p>
                           )}
                         </div>
                       </div>
 
                       {/* Description */}
-                      <div>
-                        <label htmlFor="event-description" className="text-[#1A1A1A] text-[14px] mb-2 block">
-                          Description <span className="text-red-600" aria-hidden="true">*</span>
-                          <span className="sr-only">(required)</span>
-                        </label>
+                      <div className="space-y-2">
+                        <Label htmlFor="event-description">
+                          Description <span className="text-muted-foreground font-normal">(optional)</span>
+                        </Label>
                         <Textarea
                           id="event-description"
-                          placeholder="Enter event description"
-                          className={`bg-white ${
-                            engagementFormTouched.description && engagementFormErrors.description
-                              ? 'border-red-600 border-2 focus:border-red-600 focus:ring-red-600'
-                              : 'border-[#D1D5DC]'
-                          }`}
-                          rows={4}
+                          placeholder="Brief description of the event"
+                          rows={3}
+                          className={engagementFormTouched.description && engagementFormErrors.description ? 'border-red-600 ring-1 ring-red-500/30' : ''}
                           value={description}
                           onChange={(e) => {
                             setDescription(e.target.value);
@@ -1227,33 +1314,28 @@ export function AdminDashboard({
                             }
                           }}
                           onBlur={() => handleEngagementFieldBlur('description')}
-                          required
-                          aria-required="true"
-                          aria-invalid={engagementFormTouched.description && !!engagementFormErrors.description}
+                          aria-invalid={(engagementFormTouched.description && !!engagementFormErrors.description) || undefined}
                           aria-describedby={engagementFormErrors.description ? 'event-description-error' : undefined}
                         />
                         {engagementFormTouched.description && engagementFormErrors.description && (
-                          <p id="event-description-error" role="alert" className="text-red-600 text-[12px] mt-1">{engagementFormErrors.description}</p>
+                          <p id="event-description-error" role="alert" className="text-red-500 text-xs">{engagementFormErrors.description}</p>
                         )}
                       </div>
 
                       {/* Organizer Information */}
-                      <div className="space-y-4 pt-4 border-t border-[#E0E0E0]">
-                        <h4 className="text-[#1A1A1A] text-[14px] font-medium">Organizer Information</h4>
+                      <div className="space-y-4 pt-4 border-t">
+                        <h4 className="font-medium">Organizer Information</h4>
 
-                        <div>
-                          <label htmlFor="event-organization" className="text-[#1A1A1A] text-[14px] mb-2 block">
-                            Organization Name <span className="text-red-600" aria-hidden="true">*</span>
+                        <div className="space-y-2">
+                          <Label htmlFor="event-organization">
+                            Organization Name <span aria-hidden="true">*</span>
                             <span className="sr-only">(required)</span>
-                          </label>
+                          </Label>
                           <Input
                             id="event-organization"
-                            placeholder="Enter organization name"
-                            className={`bg-white ${
-                              engagementFormTouched.organizationName && engagementFormErrors.organizationName
-                                ? 'border-red-600 border-2 focus:border-red-600 focus:ring-red-600'
-                                : 'border-[#D1D5DC]'
-                            }`}
+                            placeholder="e.g., Bicol Arts Council"
+                            className={engagementFormTouched.organizationName && engagementFormErrors.organizationName ? 'border-red-600 ring-1 ring-red-500/30' : ''}
+
                             value={organizationName}
                             onChange={(e) => {
                               setOrganizationName(e.target.value);
@@ -1264,37 +1346,32 @@ export function AdminDashboard({
                             onBlur={() => handleEngagementFieldBlur('organizationName')}
                             required
                             aria-required="true"
-                            aria-invalid={engagementFormTouched.organizationName && !!engagementFormErrors.organizationName}
+                            aria-invalid={(engagementFormTouched.organizationName && !!engagementFormErrors.organizationName) || undefined}
                             aria-describedby={engagementFormErrors.organizationName ? 'event-organization-error' : undefined}
                           />
                           {engagementFormTouched.organizationName && engagementFormErrors.organizationName && (
-                            <p id="event-organization-error" role="alert" className="text-red-600 text-[12px] mt-1">{engagementFormErrors.organizationName}</p>
+                            <p id="event-organization-error" role="alert" className="text-red-500 text-xs">{engagementFormErrors.organizationName}</p>
                           )}
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          <div>
-                            <label htmlFor="event-contact-person" className="text-[#1A1A1A] text-[14px] mb-2 block">Contact Person</label>
+                          <div className="space-y-2">
+                            <Label htmlFor="event-contact-person">Contact Person</Label>
                             <Input
                               id="event-contact-person"
-                              placeholder="Enter contact person"
-                              className="border-[#D1D5DC] bg-white"
+                              placeholder="e.g., Juan Dela Cruz"
                               value={contactPerson}
                               onChange={(e) => setContactPerson(e.target.value)}
                             />
                           </div>
 
-                          <div>
-                            <label htmlFor="event-contact-email" className="text-[#1A1A1A] text-[14px] mb-2 block">Contact Email</label>
+                          <div className="space-y-2">
+                            <Label htmlFor="event-contact-email">Contact Email</Label>
                             <Input
                               id="event-contact-email"
                               type="email"
                               placeholder="email@example.com"
-                              className={`bg-white ${
-                                engagementFormTouched.contactEmail && engagementFormErrors.contactEmail
-                                  ? 'border-red-600 border-2 focus:border-red-600 focus:ring-red-600'
-                                  : 'border-[#D1D5DC]'
-                              }`}
+                              className={engagementFormTouched.contactEmail && engagementFormErrors.contactEmail ? 'border-red-600 ring-1 ring-red-500/30' : ''}
                               value={contactEmail}
                               onChange={(e) => {
                                 setContactEmail(e.target.value);
@@ -1303,25 +1380,21 @@ export function AdminDashboard({
                                 }
                               }}
                               onBlur={() => handleEngagementFieldBlur('contactEmail')}
-                              aria-invalid={engagementFormTouched.contactEmail && !!engagementFormErrors.contactEmail}
+                              aria-invalid={(engagementFormTouched.contactEmail && !!engagementFormErrors.contactEmail) || undefined}
                               aria-describedby={engagementFormErrors.contactEmail ? 'event-contact-email-error' : undefined}
                             />
                             {engagementFormTouched.contactEmail && engagementFormErrors.contactEmail && (
-                              <p id="event-contact-email-error" role="alert" className="text-red-600 text-[12px] mt-1">{engagementFormErrors.contactEmail}</p>
+                              <p id="event-contact-email-error" role="alert" className="text-red-500 text-xs">{engagementFormErrors.contactEmail}</p>
                             )}
                           </div>
                         </div>
 
-                        <div>
-                          <label htmlFor="event-contact-phone" className="text-[#1A1A1A] text-[14px] mb-2 block">Contact Phone</label>
+                        <div className="space-y-2">
+                          <Label htmlFor="event-contact-phone">Contact Phone</Label>
                           <Input
                             id="event-contact-phone"
                             placeholder="+63 XXX XXX XXXX"
-                            className={`bg-white ${
-                              engagementFormTouched.contactPhone && engagementFormErrors.contactPhone
-                                ? 'border-red-600 border-2 focus:border-red-600 focus:ring-red-600'
-                                : 'border-[#D1D5DC]'
-                            }`}
+                            className={engagementFormTouched.contactPhone && engagementFormErrors.contactPhone ? 'border-red-600 ring-1 ring-red-500/30' : ''}
                             value={contactPhone}
                             onChange={(e) => {
                               setContactPhone(e.target.value);
@@ -1330,11 +1403,11 @@ export function AdminDashboard({
                               }
                             }}
                             onBlur={() => handleEngagementFieldBlur('contactPhone')}
-                            aria-invalid={engagementFormTouched.contactPhone && !!engagementFormErrors.contactPhone}
+                            aria-invalid={(engagementFormTouched.contactPhone && !!engagementFormErrors.contactPhone) || undefined}
                             aria-describedby={engagementFormErrors.contactPhone ? 'event-contact-phone-error' : undefined}
                           />
                           {engagementFormTouched.contactPhone && engagementFormErrors.contactPhone && (
-                            <p id="event-contact-phone-error" role="alert" className="text-red-600 text-[12px] mt-1">{engagementFormErrors.contactPhone}</p>
+                            <p id="event-contact-phone-error" role="alert" className="text-red-500 text-xs">{engagementFormErrors.contactPhone}</p>
                           )}
                         </div>
                       </div>
@@ -1444,9 +1517,7 @@ export function AdminDashboard({
                       <div className="flex justify-end">
                         <Button
                           type="submit"
-                          variant="default"
-                          size="sm"
-                          className="border border-[#CBD5E1] bg-[#F8FAFC] text-[#0F172A] hover:bg-[#F1F5F9] hover:border-[#94A3B8] min-h-[44px] px-6 rounded-[10px]"
+                          className="bg-[#7A1E1E] hover:bg-[#6A1919]"
                           disabled={isCreatingEngagement}
                           aria-busy={isCreatingEngagement}
                           onClick={() => {
@@ -1481,15 +1552,16 @@ export function AdminDashboard({
                           if (!eventName.trim())      missingFields.push('Event Name');
                           if (!venue.trim())           missingFields.push('Venue');
                           if (!eventDate)              missingFields.push('Date');
-                          if (!eventTime)              missingFields.push('Time');
-                          if (!description.trim())     missingFields.push('Description');
+                          if (!eventTime)              missingFields.push('Start Time');
                           if (!organizationName.trim())missingFields.push('Organization Name');
                           if (selectedGroups.length === 0) missingFields.push('Talent Groups');
 
-                          const hasFormatErrors = Object.values(errors).some(Boolean);
+                          const hasFormatErrors = Object.values(errors).some(Boolean) || !!engagementEndTimeError;
                           if (missingFields.length > 0 || hasFormatErrors) {
                             if (missingFields.length > 0) {
                               toast.error(`Please fill in the following required fields: ${missingFields.join(', ')}`);
+                            } else if (engagementEndTimeError) {
+                              toast.error(engagementEndTimeError);
                             } else {
                               toast.error('Please fix the highlighted fields before submitting.');
                             }
@@ -1501,29 +1573,25 @@ export function AdminDashboard({
                           const createEngagement = async () => {
                             await engagementService.createEngagement({
                               event_name: eventName,
+                              description: description.trim() || null,
                               venue,
                               date: eventDate,
                               time: eventTime,
-                              description,
+                              end_time: eventEndTime || null,
                               organization_name: organizationName,
                               contact_person: contactPerson || null,
                               contact_email: contactEmail || null,
                               contact_phone: contactPhone || null,
-                              attachments: attachments.map((file) => ({
-                                name: file.name,
-                                size: file.size,
-                                type: file.type,
-                              })),
+                              attachments: undefined,
                               talent_groups: selectedGroups,
                               type: eventType,
                               status: 'pending_director_approval' as any,
-                              is_required: false,
-                            });
+                            }, attachments.map((file) => file.file));
 
                             await loadEngagementData();
                             toast.success('Engagement sent for director approval');
 
-                            setEventName(''); setVenue(''); setEventDate(''); setEventTime('');
+                            setEventName(''); setVenue(''); setEventDate(''); setEventTime(''); setEventEndTime('');
                             setEventType('performance');
                             setVenueAddress({ region: '', province: '', city: '', barangay: '', street: '' });
                             setDescription(''); setOrganizationName(''); setContactPerson(''); setContactEmail(''); setContactPhone('');
@@ -1553,8 +1621,9 @@ export function AdminDashboard({
                           };
 
                           void createEngagement()
-                            .catch(() => {
-                              toast.error('Failed to create engagement event');
+                            .catch((error: any) => {
+                              const message = String(error?.response?.data?.message || '').trim();
+                              toast.error(message || 'Failed to create engagement event');
                             })
                             .finally(() => {
                               setIsCreatingEngagement(false);
@@ -1573,146 +1642,90 @@ export function AdminDashboard({
 
             {/* ── Engagement Requests ───────────────────────────────────────── */}
             {engagementTab === 'requests' && (
-              <div id="engagement-requests-panel" role="tabpanel" className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                    <Card id="queue-director-requests" className="border-[#E0E0E0]">
-                      <CardHeader>
-                        <CardTitle className="text-[#7A1E1E]">Director Requests For Admin Decision</CardTitle>
-                        <CardDescription>Accept or reject engagement requests submitted by directors</CardDescription>
-                      </CardHeader>
-                      <CardContent>
-                        <ScrollArea className="h-[500px] pr-4">
-                          {engagementRequests.length > 0 ? (
-                            <div className="space-y-4" aria-live="polite" aria-label="Director requests pending admin decision">
-                              {engagementRequests.map((request) => (
-                                <article
-                                  key={request.id}
-                                  className="border rounded-lg p-4"
-                                  aria-label={`Engagement request: ${request.eventName}`}
-                                >
-                                  <div className="flex items-start justify-between mb-3 gap-3">
-                                    <div className="flex-1 min-w-0">
-                                      <h4 className="font-medium text-[#7A1E1E] truncate">{request.eventName}</h4>
-                                      <p className="text-sm text-[#6C757D] mt-1">{request.description}</p>
-                                      <p className="text-xs text-[#6C757D] mt-2 truncate">
-                                        From: {request.requestedBy || 'Unknown'}{request.organization ? ` (${request.organization})` : ''}
-                                      </p>
-                                    </div>
-                                    <Badge variant="secondary" className="shrink-0">Pending</Badge>
-                                  </div>
-
-                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3 text-sm text-[#6C757D]">
-                                    <div className="flex items-center">
-                                      <Calendar className="w-4 h-4 mr-1" aria-hidden="true" />
-                                      {request.date}
-                                    </div>
-                                    {request.time && (
-                                      <div className="flex items-center">
-                                        <Clock className="w-4 h-4 mr-1" aria-hidden="true" />
-                                        {request.time}
-                                      </div>
-                                    )}
-                                    <div className="flex items-center min-w-0">
-                                      <MapPin className="w-4 h-4 mr-1 shrink-0" aria-hidden="true" />
-                                      <span className="truncate">{request.venue}</span>
-                                    </div>
-                                  </div>
-
-                                  {request.groups?.length > 0 && (
-                                    <div className="flex flex-wrap gap-1 mt-3">
-                                      {request.groups.map((group: string) => (
-                                        <Badge
-                                          key={group}
-                                          className="text-white text-[11px]"
-                                          style={{ backgroundColor: getTalentGroupColor(group) }}
-                                        >
-                                          {getTalentGroupName(group)}
-                                        </Badge>
-                                      ))}
-                                    </div>
-                                  )}
-
-                                  {request.attachment && (
-                                    <div className="mt-3 p-2 bg-gray-50 rounded border border-[#E0E0E0]">
-                                      <div className="flex items-center justify-between gap-2">
-                                        <div className="flex items-center gap-2 min-w-0">
-                                          <FileText className="w-3 h-3 shrink-0" aria-hidden="true" />
-                                          <span className="text-xs truncate">{request.attachment}</span>
-                                        </div>
-                                        <Button
-                                          variant="ghost"
-                                          size="sm"
-                                          className="h-6 px-2"
-                                          onClick={() => {
-                                            setSelectedAttachment({
-                                              name: request.attachment!,
-                                              type: request.attachment!.toLowerCase().endsWith('.pdf') ? 'pdf' : 'document'
-                                            });
-                                            setShowAttachmentPreview(true);
-                                          }}
-                                          aria-label={`View attachment: ${request.attachment}`}
-                                        >
-                                          <Download className="w-3 h-3" aria-hidden="true" />
-                                        </Button>
-                                      </div>
-                                    </div>
-                                  )}
-
-                                  <div className="flex gap-2 mt-4">
-                                    <Button
-                                      size="sm"
-                                      onClick={() => handleApproveRequest(request.id)}
-                                      className="flex-1 bg-green-600 hover:bg-green-700"
-                                      aria-label={`Accept engagement request: ${request.eventName}`}
-                                    >
-                                      <CheckCircle className="w-4 h-4 mr-1" aria-hidden="true" />
-                                      Accept
-                                    </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="destructive"
-                                      onClick={() => handleDeclineRequest(request.id)}
-                                      className="flex-1"
-                                      aria-label={`Reject engagement request: ${request.eventName}`}
-                                    >
-                                      <XCircle className="w-4 h-4 mr-1" aria-hidden="true" />
-                                      Reject
-                                    </Button>
-                                  </div>
-                                </article>
-                              ))}
-                            </div>
-                          ) : (
-                            <div className="text-center py-8 text-muted-foreground">
-                              <Calendar className="w-12 h-12 mx-auto mb-3 opacity-50" aria-hidden="true" />
-                              <p>No engagement requests pending your decision</p>
-                            </div>
-                          )}
-                        </ScrollArea>
-                      </CardContent>
-                    </Card>
-
+              <div id="engagement-requests-panel" role="tabpanel" className="grid grid-cols-1 gap-4">
                     <Card id="section-awaiting-director" className="border-orange-200 bg-orange-50/50">
                       <CardHeader>
                         <CardTitle className="text-orange-700 flex items-center">
                           <Send className="w-5 h-5 mr-2" aria-hidden="true" />
-                          Admin-Created Requests (Waiting Director Approval)
+                          Cultural Arts Head Requests (Waiting Director Approval)
                         </CardTitle>
                         <CardDescription>
-                          These requests were created by admin and are waiting for directors to accept or reject
+                          These requests were created by the Cultural Arts Head and are waiting for directors to accept or reject
                         </CardDescription>
                       </CardHeader>
                       <CardContent>
-                        <ScrollArea className="h-[500px] pr-4">
+                        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 mb-4 p-3 rounded-lg bg-white border border-orange-200">
+                          <div className="flex flex-col gap-1">
+                            <label htmlFor="approval-group-filter" className="text-xs font-medium text-[#6C757D] uppercase tracking-wide">Talent group</label>
+                            <Select value={approvalGroupFilter} onValueChange={setApprovalGroupFilter}>
+                              <SelectTrigger id="approval-group-filter" className="w-full sm:w-[200px] bg-white" aria-label="Filter requests by talent group">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="all">All talent groups</SelectItem>
+                                {approvalTalentGroups.map((group) => (
+                                  <SelectItem key={group.key} value={group.key}>{group.label}</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <label htmlFor="approval-date-order" className="text-xs font-medium text-[#6C757D] uppercase tracking-wide">Date</label>
+                            <Select value={approvalDateOrder} onValueChange={(value) => setApprovalDateOrder(value as 'nearest' | 'farthest')}>
+                              <SelectTrigger id="approval-date-order" className="w-full sm:w-[200px] bg-white" aria-label="Sort requests by date">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="nearest">Nearest to today</SelectItem>
+                                <SelectItem value="farthest">Farthest from today</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+                        <div className="h-[500px] overflow-y-auto overflow-x-hidden pr-4">
                           {adminCreatedForDirectorDecision.length > 0 ? (
-                            <div className="space-y-4" aria-live="polite" aria-label="Admin requests waiting director approval">
-                              {adminCreatedForDirectorDecision.map((request) => (
-                                <article key={request.id} className="border border-orange-200 rounded-lg p-4 bg-white">
+                            <div className="space-y-4" aria-live="polite" aria-label="Cultural Arts Head requests waiting director approval">
+                              {sortedAdminCreatedForDirectorDecision.map((request) => (
+                                <article
+                                  key={request.id}
+                                  className="border border-orange-200 rounded-lg p-4 bg-white cursor-pointer hover:shadow-md transition-shadow"
+                                  onClick={(e) => {
+                                    if (isInteractiveTarget(e.target)) return;
+                                    setSelectedEngagementRequest(request);
+                                  }}
+                                >
                                   <div className="flex items-start justify-between mb-3 gap-3">
                                     <div className="flex-1 min-w-0">
-                                      <h4 className="font-medium truncate">{request.eventName}</h4>
-                                      <p className="text-sm text-[#6C757D] mt-1">{request.description}</p>
+                                      <h4 className="font-medium break-words">
+                                        <button
+                                          type="button"
+                                          onClick={() => setSelectedEngagementRequest(request)}
+                                          className="text-left hover:underline"
+                                          aria-label={`View full details: ${request.eventName}`}
+                                        >
+                                          {request.eventName}
+                                        </button>
+                                      </h4>
+                                      {stripAttireLine(request.description) && <p className="text-sm text-[#6C757D] mt-1 break-words whitespace-pre-line">{stripAttireLine(request.description)}</p>}
                                     </div>
                                     <Badge className="bg-orange-500 text-white">Pending Director</Badge>
+                                  </div>
+
+                                  <div className="flex flex-col gap-1 mt-3">
+                                    <span className="text-xs font-medium text-[#6C757D] uppercase tracking-wide">Talent groups involved</span>
+                                    <div className="flex flex-wrap gap-1">
+                                      {request.groups?.length > 0 ? request.groups.map((group: string) => (
+                                        <Badge
+                                          key={group}
+                                          className="text-white text-[11px]"
+                                          style={{ backgroundColor: getTalentGroupColor(group) }}
+                                        >
+                                          {getTalentGroupName(group)}
+                                        </Badge>
+                                      )) : (
+                                        <span className="text-sm text-[#6C757D]">None</span>
+                                      )}
+                                    </div>
                                   </div>
 
                                   <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3 text-sm text-[#6C757D]">
@@ -1723,64 +1736,33 @@ export function AdminDashboard({
                                     {request.time && (
                                       <div className="flex items-center">
                                         <Clock className="w-4 h-4 mr-1" aria-hidden="true" />
-                                        {request.time}
+                                        {request.endTime ? `${request.time} – ${request.endTime}` : request.time}
                                       </div>
                                     )}
-                                    <div className="flex items-center min-w-0">
-                                      <MapPin className="w-4 h-4 mr-1 shrink-0" aria-hidden="true" />
-                                      <span className="truncate">{request.venue}</span>
+                                    <div className="flex items-start min-w-0 basis-full">
+                                      <MapPin className="w-4 h-4 mr-1 mt-0.5 shrink-0" aria-hidden="true" />
+                                      <span className="break-words min-w-0">{request.venue}</span>
                                     </div>
                                   </div>
 
-                                  {request.groups?.length > 0 && (
-                                    <div className="flex flex-wrap gap-1 mt-3">
-                                      {request.groups.map((group: string) => (
-                                        <Badge
-                                          key={group}
-                                          className="text-white text-[11px]"
-                                          style={{ backgroundColor: getTalentGroupColor(group) }}
-                                        >
-                                          {getTalentGroupName(group)}
-                                        </Badge>
-                                      ))}
-                                    </div>
-                                  )}
-
-                                  {request.attachment && (
-                                    <div className="mt-3 p-2 bg-gray-50 rounded border border-[#E0E0E0]">
-                                      <div className="flex items-center justify-between gap-2">
-                                        <div className="flex items-center gap-2 min-w-0">
-                                          <FileText className="w-3 h-3 shrink-0" aria-hidden="true" />
-                                          <span className="text-xs truncate">{request.attachment}</span>
-                                        </div>
-                                        <Button
-                                          variant="ghost"
-                                          size="sm"
-                                          className="h-6 px-2"
-                                          onClick={() => {
-                                            setSelectedAttachment({
-                                              name: request.attachment!,
-                                              type: request.attachment!.toLowerCase().endsWith('.pdf') ? 'pdf' : 'document'
-                                            });
-                                            setShowAttachmentPreview(true);
-                                          }}
-                                          aria-label={`View attachment: ${request.attachment}`}
-                                        >
-                                          <Download className="w-3 h-3" aria-hidden="true" />
-                                        </Button>
-                                      </div>
-                                    </div>
-                                  )}
+                                  {(request.attachmentList ?? []).map((att: { name: string; index: number }) => (
+                                    <ExpandableEngagementAttachment
+                                      key={`${request.id}-${att.index}`}
+                                      engagementId={request.attachmentEngagementId}
+                                      attachmentIndex={att.index}
+                                      name={att.name}
+                                    />
+                                  ))}
                                 </article>
                               ))}
                             </div>
                           ) : (
                             <div className="text-center py-8 text-muted-foreground">
                               <Send className="w-12 h-12 mx-auto mb-3 opacity-50" aria-hidden="true" />
-                              <p>No admin-created requests waiting for directors</p>
+                              <p>No Cultural Arts Head requests waiting for directors</p>
                             </div>
                           )}
-                        </ScrollArea>
+                        </div>
                       </CardContent>
                     </Card>
                   </div>
@@ -1831,8 +1813,12 @@ export function AdminDashboard({
                         {createdEvents.filter(e => e.status === eventListFilter).map(event => (
                           <article
                             key={event.id}
-                            className="p-4 bg-white border border-[#E0E0E0] rounded-lg hover:bg-[#F8F9FA] transition-colors"
+                            className="p-4 bg-white border border-[#E0E0E0] rounded-lg hover:bg-[#F8F9FA] transition-colors cursor-pointer"
                             aria-label={`${event.eventName} — ${event.status}`}
+                            onClick={(e) => {
+                              if (isInteractiveTarget(e.target)) return;
+                              setSelectedEngagementRequest(event);
+                            }}
                           >
                             <div className="flex items-start min-w-0">
                               <div className="flex items-start space-x-3 min-w-0 flex-1">
@@ -1846,7 +1832,14 @@ export function AdminDashboard({
                                   )}
                                 </div>
                                 <div className="flex-1 min-w-0">
-                                  <p className="text-[#1A1A1A] text-[14px] font-medium mb-1">{event.eventName}</p>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedEngagementRequest(event)}
+                                    className="text-left text-[#1A1A1A] text-[14px] font-medium mb-1 hover:text-[#7A1E1E] hover:underline break-words"
+                                    aria-label={`View full details for ${event.eventName}`}
+                                  >
+                                    {event.eventName}
+                                  </button>
                                   <div className="flex flex-wrap gap-2 mb-2">
                                     {event.groups.map((group: string) => (
                                       <Badge 
@@ -1868,30 +1861,17 @@ export function AdminDashboard({
                                       <span className="truncate">{event.venue}</span>
                                     </div>
                                   </div>
-                                  {event.description && (
-                                    <p className="text-[12px] text-[#6C757D] mt-2">{event.description}</p>
+                                  {stripAttireLine(event.description) && (
+                                    <p className="text-[12px] text-[#6C757D] mt-2 break-words whitespace-pre-line">{stripAttireLine(event.description)}</p>
                                   )}
-                                  {event.attachment && (
-                                    <div className="mt-3 flex items-center gap-2">
-                                      <Button
-                                        variant="outline"
-                                        size="sm"
-                                        onClick={() => {
-                                          setSelectedAttachment({
-                                            name: event.attachment!,
-                                            type: event.attachment!.toLowerCase().endsWith('.pdf') ? 'pdf' : 'document'
-                                          });
-                                          setShowAttachmentPreview(true);
-                                        }}
-                                        className="min-h-[44px] text-[12px] border border-[#CBD5E1] bg-[#F8FAFC] text-[#0F172A] hover:bg-[#F1F5F9] hover:border-[#94A3B8] rounded-[10px]"
-                                        aria-label={`View attachment for ${event.eventName}: ${event.attachment}`}
-                                      >
-                                        <Eye className="w-3 h-3 mr-1" aria-hidden="true" />
-                                        Attachment
-                                      </Button>
-                                      <span className="hidden sm:block text-[11px] text-[#6C757D] truncate">{event.attachment}</span>
-                                    </div>
-                                  )}
+                                  {(event.attachmentList ?? []).map((att: { name: string; index: number }) => (
+                                    <ExpandableEngagementAttachment
+                                      key={`${event.id}-${att.index}`}
+                                      engagementId={event.attachmentEngagementId}
+                                      attachmentIndex={att.index}
+                                      name={att.name}
+                                    />
+                                  ))}
                                 </div>
                               </div>
                             </div>
@@ -1931,91 +1911,182 @@ export function AdminDashboard({
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-6">
-                    {/* Summary Statistics */}
-                    <section aria-labelledby="engagement-summary-heading">
-                      <h3 id="engagement-summary-heading" className="text-[#7A1E1E] text-[14px] font-medium mb-3">Engagement Summary</h3>
-                      <div className="grid grid-cols-3 gap-2 sm:gap-4">
-                        <div className="p-2 sm:p-2 bg-[#F8F9FA] rounded-lg border border-[#E2E8F0]">
-                          <Calendar className="hidden sm:block w-4 h-4 text-[#7A1E1E] mb-1" aria-hidden="true" />
-                          <p className="text-[10px] sm:text-[10px] text-[#6C757D] leading-tight">Total Events</p>
-                          <p className="text-[12px] sm:text-[14px] font-bold text-[#1A1A1A] leading-tight">{createdEvents.length}</p>
-                        </div>
-                        <div className="p-2 sm:p-2 bg-[#F8F9FA] rounded-lg border border-[#E2E8F0]">
-                          <Users className="hidden sm:block w-4 h-4 text-[#7A1E1E] mb-1" aria-hidden="true" />
-                          <p className="text-[10px] sm:text-[10px] text-[#6C757D] leading-tight">Groups Involved</p>
-                          <p className="text-[12px] sm:text-[14px] font-bold text-[#1A1A1A] leading-tight">4</p>
-                        </div>
-                        <div className="p-2 sm:p-2 bg-[#F8F9FA] rounded-lg border border-[#E2E8F0]">
-                          <CheckCircle className="hidden sm:block w-4 h-4 text-[#00C950] mb-1" aria-hidden="true" />
-                          <p className="text-[10px] sm:text-[10px] text-[#6C757D] leading-tight">Success Rate</p>
-                          <p className="text-[12px] sm:text-[14px] font-bold text-[#00C950] leading-tight">100%</p>
-                        </div>
-                      </div>
-                    </section>
-
-                    {/* Participation by Talent Group — ResponsiveTable */}
-                    <section aria-labelledby="participation-heading">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-                        <h3 id="participation-heading" className="text-[#7A1E1E] text-[14px] font-medium">
-                          Participation by Talent Group
-                        </h3>
-                        <div>
-                          <label htmlFor="report-group-filter" className="sr-only">Filter report by talent group</label>
-                          <Select value={reportGroupFilter} onValueChange={setReportGroupFilter}>
-                            <SelectTrigger id="report-group-filter" className={`w-full sm:w-[200px] ${tableSelectTriggerClass}`}>
-                              <SelectValue placeholder="Filter by group" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="all">All Groups</SelectItem>
-                              <SelectItem value="marching-band">Marching Band</SelectItem>
-                              <SelectItem value="majorettes">Majorettes</SelectItem>
-                              <SelectItem value="glee-club">Glee Club</SelectItem>
-                              <SelectItem value="dance-club">Dance Club</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      </div>
-
-                      {(() => {
-                        const filtered = createdEvents.filter(e =>
-                          reportGroupFilter === 'all' || e.groups.includes(reportGroupFilter)
-                        );
-                        return filtered.length > 0 ? (
-                          <ResponsiveTable
-                            caption="Engagement events participation by talent group"
-                            ariaLabel="Engagement events participation by talent group"
-                            columns={[
-                              { key: 'eventName', label: 'Event Name' },
-                              { key: 'date',      label: 'Date' },
-                              { key: 'venue',     label: 'Venue' },
-                              { key: 'groups',    label: 'Talent Groups' },
-                            ]}
-                            data={filtered}
-                            renderCell={(event, column) => {
-                              if (column.key === 'eventName') return <span className="text-[14px] text-[#1A1A1A]">{event.eventName}</span>;
-                              if (column.key === 'date')      return <span className="text-[13px] text-[#6C757D]">{event.date}</span>;
-                              if (column.key === 'venue')     return <span className="text-[13px] text-[#6C757D]">{event.venue}</span>;
-                              if (column.key === 'groups')    return (
-                                <div className="flex flex-wrap gap-1">
-                                  {event.groups.map((group: string) => (
-                                    <Badge key={group} className="text-white text-[10px]" style={{ backgroundColor: getTalentGroupColor(group) }}>
-                                      {getTalentGroupName(group)}
-                                    </Badge>
-                                  ))}
+                    {(() => {
+                      const todayKey = getLocalDateKey(new Date());
+                      const selectedGroupLabel = reportGroupFilter === 'all'
+                        ? 'all talent groups'
+                        : reportTalentGroups.find((g) => g.key === reportGroupFilter)?.label ?? reportGroupFilter;
+                      const filteredEvents = createdEvents.filter((e: any) =>
+                        reportGroupFilter === 'all' || (Array.isArray(e.groups) && e.groups.includes(reportGroupFilter))
+                      );
+                      const listEvents = filteredEvents
+                        .filter((e: any) => !REPORT_EXCLUDED_STATUSES.includes(String(e.status ?? '')))
+                        .sort((a: any, b: any) => {
+                          const diff = String(a.dateKey).localeCompare(String(b.dateKey));
+                          return reportDateOrder === 'nearest' ? diff : -diff;
+                        });
+                      const overall = summarizeEngagements(createdEvents, todayKey);
+                      const summary = summarizeEngagements(filteredEvents, todayKey);
+                      const groupRows = reportTalentGroups.map((g) => ({
+                        id: g.key,
+                        label: g.label,
+                        ...summarizeEngagements(createdEvents.filter((e: any) => Array.isArray(e.groups) && e.groups.includes(g.key)), todayKey),
+                      }));
+                      const rowsWithRate = groupRows.filter((r) => r.completionRate !== null);
+                      const lowestRate = rowsWithRate.length > 1
+                        ? rowsWithRate.reduce((min, r) => (r.completionRate! < min.completionRate! ? r : min))
+                        : null;
+                      const mostActive = groupRows.reduce((max, r) => (r.total > max.total ? r : max), groupRows[0]);
+                      const insights: string[] = [];
+                      if (overall.total === 0) {
+                        insights.push('No active engagements yet. Figures will appear once events are created.');
+                      } else {
+                        if (overall.needsFollowUp > 0) {
+                          insights.push(`${overall.needsFollowUp} past ${overall.needsFollowUp === 1 ? 'event is' : 'events are'} still marked upcoming. Mark them completed so the completion rate is accurate.`);
+                        }
+                        if (overall.awaitingApproval > 0) {
+                          insights.push(`${overall.awaitingApproval} ${overall.awaitingApproval === 1 ? 'event is' : 'events are'} waiting for approval.`);
+                        }
+                        if (mostActive.total > 0) {
+                          insights.push(`${mostActive.label} has the most engagements (${mostActive.total}).`);
+                        }
+                        if (lowestRate && lowestRate.completionRate! < 100) {
+                          insights.push(`${lowestRate.label} has the lowest completion rate (${lowestRate.completionRate}% of due events).`);
+                        }
+                        const idleGroups = groupRows.filter((r) => r.total === 0).map((r) => r.label);
+                        if (idleGroups.length > 0) {
+                          insights.push(`No engagements yet for ${idleGroups.join(', ')}.`);
+                        }
+                      }
+                      return (
+                        <>
+                          <section aria-labelledby="engagement-summary-heading">
+                            <h3 id="engagement-summary-heading" className="text-[#7A1E1E] text-[14px] font-medium mb-1">Engagement Summary</h3>
+                            <p className="text-[12px] text-[#6C757D] mb-3">Showing {selectedGroupLabel}. Rejected and cancelled events are excluded.</p>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-4">
+                              {[
+                                { label: 'Events', value: summary.total, tone: 'text-[#1A1A1A]' },
+                                { label: 'Completed', value: summary.completed, tone: 'text-[#00C950]' },
+                                { label: 'Upcoming', value: summary.upcoming, tone: 'text-[#7A1E1E]' },
+                                { label: 'Completion Rate', value: summary.completionRate === null ? '—' : `${summary.completionRate}%`, tone: 'text-[#1A1A1A]' },
+                              ].map((card) => (
+                                <div key={card.label} className="p-3 sm:p-4 bg-[#F8F9FA] rounded-lg border border-[#E2E8F0]">
+                                  <p className="text-sm text-[#6C757D] leading-tight">{card.label}</p>
+                                  <p className={`text-xl sm:text-2xl font-bold leading-tight ${card.tone}`}>{card.value}</p>
                                 </div>
-                              );
-                              return null;
-                            }}
-                          />
-                        ) : (
-                          <EmptyState
-                            icon={<Calendar className="w-12 h-12" />}
-                            title="No events found"
-                            description="No events match the selected filter. Try selecting a different talent group."
-                          />
-                        );
-                      })()}
-                    </section>
+                              ))}
+                            </div>
+                          </section>
+
+                          <section aria-labelledby="report-insights-heading" className="p-4 bg-[#FFF8F0] border border-[#F5D0A9] rounded-lg">
+                            <h3 id="report-insights-heading" className="text-[#7A1E1E] text-[14px] font-medium mb-2">What this means</h3>
+                            <ul className="list-disc pl-5 space-y-1 text-[13px] text-[#1A1A1A]">
+                              {insights.map((text) => (
+                                <li key={text}>{text}</li>
+                              ))}
+                            </ul>
+                          </section>
+
+                          <section aria-labelledby="group-comparison-heading">
+                            <h3 id="group-comparison-heading" className="text-[#7A1E1E] text-[14px] font-medium mb-1">Comparison by Talent Group</h3>
+                            <p className="text-[12px] text-[#6C757D] mb-3">An event tagged with several groups counts toward each of them.</p>
+                            <div className="border border-[#E0E0E0] rounded-lg overflow-hidden">
+                              <table className="w-full text-sm" aria-label="Engagement counts and completion by talent group">
+                                <thead className="bg-[#F8F9FA] text-[#6C757D] text-[12px]">
+                                  <tr>
+                                    <th scope="col" className="text-left font-medium px-3 py-2">Talent Group</th>
+                                    <th scope="col" className="text-right font-medium px-3 py-2">Events</th>
+                                    <th scope="col" className="text-right font-medium px-3 py-2">Completed</th>
+                                    <th scope="col" className="text-right font-medium px-3 py-2">Completion</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {groupRows.map((row) => (
+                                    <tr key={row.id} className="border-t border-[#E0E0E0]">
+                                      <td className="px-3 py-2">
+                                        <span className="inline-flex items-center gap-2 text-[#1A1A1A]">
+                                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: getTalentGroupColor(row.id) }} aria-hidden="true" />
+                                          {row.label}
+                                        </span>
+                                      </td>
+                                      <td className="px-3 py-2 text-right text-[#1A1A1A]">{row.total}</td>
+                                      <td className="px-3 py-2 text-right text-[#1A1A1A]">{row.completed}</td>
+                                      <td className="px-3 py-2 text-right font-medium text-[#1A1A1A]">
+                                        {row.completionRate === null ? '—' : `${row.completionRate}%`}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </section>
+
+                          <section aria-labelledby="participation-heading">
+                            <h3 id="participation-heading" className="text-[#7A1E1E] text-[14px] font-medium mb-3">
+                              Engagement Details
+                            </h3>
+                            <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 mb-4 p-3 rounded-lg bg-white border border-[#E0E0E0]">
+                              <div className="flex flex-col gap-1">
+                                <label htmlFor="report-group-filter" className="text-xs font-medium text-[#6C757D] uppercase tracking-wide">Talent group</label>
+                                <Select value={reportGroupFilter} onValueChange={setReportGroupFilter}>
+                                  <SelectTrigger id="report-group-filter" className="w-full sm:w-[200px] bg-white" aria-label="Filter engagement details by talent group">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="all">All talent groups</SelectItem>
+                                    {reportTalentGroups.map((g) => (
+                                      <SelectItem key={g.key} value={g.key}>{g.label}</SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                              <div className="flex flex-col gap-1">
+                                <label htmlFor="report-date-order" className="text-xs font-medium text-[#6C757D] uppercase tracking-wide">Date</label>
+                                <Select value={reportDateOrder} onValueChange={(value) => setReportDateOrder(value as 'nearest' | 'farthest')}>
+                                  <SelectTrigger id="report-date-order" className="w-full sm:w-[200px] bg-white" aria-label="Sort engagement details by date">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="nearest">Nearest to today</SelectItem>
+                                    <SelectItem value="farthest">Farthest from today</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            </div>
+
+                            {listEvents.length > 0 ? (
+                              <ul className="divide-y divide-[#E0E0E0] border border-[#E0E0E0] rounded-lg" aria-label="Engagement events for the selected talent group">
+                                {listEvents.map((event: any) => {
+                                  const status = getReportStatus(event, todayKey);
+                                  return (
+                                    <li key={event.id} className="p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
+                                      <div className="flex-1 min-w-0">
+                                        <p className="text-[14px] font-medium text-[#1A1A1A] truncate">{event.eventName}</p>
+                                        <p className="text-[12px] text-[#6C757D] truncate">{event.date}{event.venue ? ` · ${event.venue}` : ''}</p>
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        {(event.groups ?? []).map((group: string) => (
+                                          <Badge key={group} className="text-white text-[11px]" style={{ backgroundColor: getTalentGroupColor(group) }}>
+                                            {getTalentGroupName(group)}
+                                          </Badge>
+                                        ))}
+                                        <Badge className={`text-white text-[11px] ${status.className}`}>{status.label}</Badge>
+                                      </div>
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            ) : (
+                              <EmptyState
+                                icon={<Calendar className="w-12 h-12" />}
+                                title="No events found"
+                                description="No events match the selected filter. Try selecting a different talent group."
+                              />
+                            )}
+                          </section>
+                        </>
+                      );
+                    })()}
                   </div>
                 </CardContent>
               </Card>
@@ -2033,137 +2104,10 @@ export function AdminDashboard({
           >
             <h2 id="scholarship-heading" className="sr-only">Scholarship Dashboard</h2>
 
-            {/* Stats Cards */}
-            <div
-              className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4"
-              role="list"
-              aria-label="Scholarship renewals by talent group"
-            >
-              {[
-                { key: 'marching-band', label: 'Marching Band' },
-                { key: 'majorettes',    label: 'Majorettes' },
-                { key: 'glee-club',     label: 'Glee Club' },
-                { key: 'dance-club',    label: 'Dance Club' },
-              ].map(({ key, label }) => {
-                const count = scholarshipRenewals.filter(r => r?.talentGroup === key).length;
-                return (
-                  <Card
-                    key={key}
-                    role="listitem"
-                    className={directorInteractiveCardClass}
-                    onClick={() => setScholarshipGroupFilter(key)}
-                    tabIndex={0}
-                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setScholarshipGroupFilter(key); } }}
-                    aria-label={`${label}: ${count} renewal requests. Activate to filter.`}
-                  >
-                    <CardContent className="p-2 sm:p-2">
-                  <p className="text-[10px] sm:text-[10px] text-[#6C757D] leading-tight">{label}</p>
-                  <p className="text-[#1A1A1A] text-[12px] sm:text-[14px] leading-tight font-bold">{count}</p>
-                </CardContent>
-                  </Card>
-                );
-              })}
-            </div>
-
-            {/* Scholarship Renewal Requests */}
-            <Card className={directorCardClass}>
-              <CardHeader>
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                  <div>
-                    <CardTitle className="flex items-center space-x-2">
-                      <GraduationCap className="w-5 h-5" aria-hidden="true" />
-                      <span id="renewal-table-heading" className="text-[#1A1A1A] text-[16px] leading-[16px]">Scholarship Renewal Requests</span>
-                    </CardTitle>
-                    <CardDescription className="text-[#6C757D] text-[16px] leading-[25.6px]">
-                      View scholarship renewal applications endorsed by Directors
-                    </CardDescription>
-                  </div>
-                  
-                  <div>
-                    <label htmlFor="scholarship-group-filter" className="sr-only">Filter scholarship renewals by talent group</label>
-                    <Select value={scholarshipGroupFilter} onValueChange={setScholarshipGroupFilter}>
-                      <SelectTrigger id="scholarship-group-filter" className={`w-full sm:w-[180px] ${tableSelectTriggerClass}`}>
-                        <SelectValue placeholder="Filter by group" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">All Groups</SelectItem>
-                        <SelectItem value="marching-band">Marching Band</SelectItem>
-                        <SelectItem value="majorettes">Majorettes</SelectItem>
-                        <SelectItem value="glee-club">Glee Club</SelectItem>
-                        <SelectItem value="dance-club">Dance Club</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent>
-                {renewalsLoading ? (
-                  <div className="text-[#6C757D] text-sm py-6">Loading scholarship renewal requests...</div>
-                ) : (() => {
-                  const filteredRenewals = scholarshipRenewals.filter(renewal => 
-                    renewal && (scholarshipGroupFilter === 'all' || renewal.talentGroup === scholarshipGroupFilter)
-                  );
-                  return filteredRenewals.length > 0 ? (
-                    <ResponsiveTable
-                      caption="Scholarship renewal requests endorsed by Directors"
-                      ariaLabel="Scholarship renewal requests"
-                      columns={[
-                        { key: 'scholarName',    label: 'Scholar Name' },
-                        { key: 'studentId',      label: 'Student ID' },
-                        { key: 'talentGroup',    label: 'Talent Group' },
-                        { key: 'recommendation', label: "Director's Recommendation" },
-                      ]}
-                      data={filteredRenewals}
-                      renderCell={(renewal, column) => {
-                        if (column.key === 'scholarName') return (
-                          <div>
-                            <p className="text-[#1A1A1A] text-[14px] font-medium">{renewal.scholarName}</p>
-                            <p className="text-[#6C757D] text-[12px]">{renewal.course}</p>
-                          </div>
-                        );
-                        if (column.key === 'studentId') return <span className="text-[#6C757D] text-[14px]">{renewal.studentId}</span>;
-                        if (column.key === 'talentGroup') return (
-                          <Badge className="text-white text-[12px]" style={{ backgroundColor: getTalentGroupColor(renewal.talentGroup) }}>
-                            {getTalentGroupName(renewal.talentGroup)}
-                          </Badge>
-                        );
-                        if (column.key === 'recommendation') return (
-                          <div>
-                            <p className="text-[#1A1A1A] text-[14px] font-medium">{renewal.renewalRecommendation}</p>
-                            <p className="text-[#6C757D] text-[12px]">Evaluated by {renewal.directorName}</p>
-                          </div>
-                        );
-                        return null;
-                      }}
-                      renderActions={(renewal) => (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="border border-[#CBD5E1] bg-[#F8FAFC] text-[#0F172A] hover:bg-[#F1F5F9] hover:border-[#94A3B8] min-h-[44px] rounded-[10px]"
-                          onClick={() => {
-                            setSelectedRenewal(renewal);
-                            setRenewalReviewNotes(renewal.reviewNotes || '');
-                            setShowRenewalDetails(true);
-                          }}
-                          aria-label={`View renewal details for ${renewal.scholarName}`}
-                        >
-                          <Eye className="w-4 h-4 sm:mr-2" aria-hidden="true" /><span className="hidden sm:inline">View</span>                        </Button>
-                      )}
-                    />
-                  ) : (
-                    <EmptyState
-                      icon={<GraduationCap className="w-12 h-12" />}
-                      title="No scholarship renewal requests"
-                      description={
-                        scholarshipGroupFilter === 'all' 
-                          ? 'No scholarship renewal requests at the moment.'
-                          : `No scholarship renewal requests for ${getTalentGroupName(scholarshipGroupFilter)}.`
-                      }
-                    />
-                  );
-                })()}
-              </CardContent>
-            </Card>
+            <ScholarshipRenewalReportsPanel
+              role={user.role === 'cultural_arts_head' ? 'cultural_arts_head' : 'ssfgo'}
+              applicantStatLayout
+            />
           </section>
         )}
 
@@ -2176,6 +2120,7 @@ export function AdminDashboard({
               onLogout={onLogout}
               onNavigateBack={() => setCurrentView('member-profile')}
               contentOnly={true}
+              applicantStatLayout
             />
           </section>
         )}
@@ -2183,15 +2128,13 @@ export function AdminDashboard({
 
       {/* ── Scholar Profile Dialog ────────────────────────────────────────────── */}
       <Dialog open={showScholarProfile} onOpenChange={setShowScholarProfile}>
-        <DialogContent className="max-w-[95vw] sm:max-w-[700px] max-h-[90vh] overflow-y-auto border-[1.6px] border-[#E0E0E0] shadow-xl rounded-xl">
+        <DialogContent className="max-w-[95vw] sm:max-w-[680px] max-h-[90vh] flex flex-col overflow-hidden" hideCloseButton>
           <DialogHeader>
-            <DialogTitle className="text-[#7A1E1E] text-[20px] font-bold">Scholar Profile</DialogTitle>
-            <DialogDescription className="text-[#6C757D] text-[14px]">
-              View detailed information about this scholar
-            </DialogDescription>
+            <DialogTitle className="text-[#7A1E1E] text-[18px] font-bold">Scholar Profile</DialogTitle>
+            <DialogDescription className="text-[#6C757D] text-[13px]">Complete scholar information</DialogDescription>
           </DialogHeader>
           
-          <ScrollArea className="h-[calc(80vh-150px)] pr-4">
+          <ScrollArea className="flex-1 overflow-y-auto pr-3">
             {scholarProfileLoading ? (
               <div className="flex items-center justify-center py-8">
                 <div className="text-center">
@@ -2201,266 +2144,132 @@ export function AdminDashboard({
               </div>
             ) : selectedScholar ? (
               <div className="space-y-6 pb-4">
-                {/* Scholar Header */}
-                <div className="flex items-center space-x-4 pb-4 border-b border-[#E0E0E0]">
-                  <div className="w-20 h-20 bg-[#7A1E1E]/10 rounded-full flex items-center justify-center" aria-hidden="true">
-                    <User className="w-10 h-10 text-[#7A1E1E]" />
+                <div className="flex items-center gap-4 pb-4 border-b border-[#E0E0E0]">
+                  <div className="w-28 h-28 rounded-lg bg-[#7A1E1E]/10 border-2 border-[#7A1E1E]/30 flex items-center justify-center flex-shrink-0 overflow-hidden">
+                    {getScholarPhotoSrc(selectedScholar) ? (
+                      <img src={getScholarPhotoSrc(selectedScholar)} alt={selectedScholar.name || 'Scholar'} className="w-full h-full object-cover" />
+                    ) : (
+                      <User className="w-12 h-12 text-[#7A1E1E]" />
+                    )}
                   </div>
-                  <div>
-                    <h3 className="text-[#1A1A1A] text-[20px] font-bold">{selectedScholar.name}</h3>
-                    <Badge 
-                      className="text-white text-[16px] mt-2 px-3 py-1" 
-                      style={{ backgroundColor: getTalentGroupColor(selectedScholar.talentGroup || '') }}
-                    >
-                      {getTalentGroupName(selectedScholar.talentGroup || '')}
-                    </Badge>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-[#1A1A1A] text-[18px] font-bold truncate">{selectedScholar.name || '—'}</h3>
+                    <p className="text-[#6C757D] text-[13px] mt-0.5">{selectedScholar.studentId || '—'}</p>
                   </div>
+                  <Badge className="text-white text-[12px]" style={{ backgroundColor: getTalentGroupColor(selectedScholar.talentGroup || '') }}>
+                    {getTalentGroupName(selectedScholar.talentGroup || '')}
+                  </Badge>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="border-transparent text-[#7A1E1E] hover:bg-[#7A1E1E] hover:text-white"
+                    onClick={() => setShowScholarProfile(false)}
+                    aria-label="Close"
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
                 </div>
 
-                {/* Two Column Layout */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                  {/* Left Column - Personal Information */}
-                  <section aria-labelledby="personal-info-heading" className="space-y-4">
-                    <h4 id="personal-info-heading" className="text-[#7A1E1E] text-[16px] font-bold">Personal Information</h4>
-                    <div className="p-4 bg-[#F8F9FA] rounded-lg border border-[#E0E0E0] space-y-3">
-                      {[
-                        { label: 'Full Name', value: selectedScholar.name },
-                        { label: 'Student ID', value: selectedScholar.studentId },
-                        { label: 'Email', value: selectedScholar.email },
-                        { label: 'Phone', value: selectedScholar.phone },
-                      ].map(({ label, value }) => (
-                        value && (
-                          <div key={label}>
-                            <dt className="text-[#6C757D] text-[12px] font-medium mb-1">{label}</dt>
-                            <dd className="text-[#1A1A1A] text-[14px]">{value}</dd>
-                          </div>
-                        )
-                      ))}
-                    </div>
-                  </section>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-10 gap-y-6">
+                  <div className="space-y-6">
+                    <Section title="Personal Information">
+                      <Field label="Full Name" value={selectedScholar.name} />
+                      <Field label="Gender" value={selectedScholar.gender} />
+                      <Field label="Birthdate" value={selectedScholar.birthdate ? formatProfileDate(selectedScholar.birthdate) : null} />
+                      <Field label="Age" value={getAgeFromBirthdate(selectedScholar.birthdate) !== null ? `${getAgeFromBirthdate(selectedScholar.birthdate)} years old` : null} />
+                      <Field label="Date Joined" value={scholarConnections.traineeProfile?.date_joined ? formatProfileDate(scholarConnections.traineeProfile.date_joined) : null} />
+                      <Field label="Address" value={selectedScholar.address} />
+                    </Section>
 
-                  {/* Right Column - Educational Information */}
-                  <section aria-labelledby="educational-heading" className="space-y-4">
-                    <h4 id="educational-heading" className="text-[#7A1E1E] text-[16px] font-bold">Educational Information</h4>
-                    <div className="p-4 bg-[#F8F9FA] rounded-lg border border-[#E0E0E0] space-y-3">
-                      {[
-                        { label: 'Course', value: selectedScholar.course },
-                        { label: 'Year Level', value: selectedScholar.yearLevel },
-                        { label: 'Department', value: selectedScholar.department },
-                      ].map(({ label, value }) => (
-                        <div key={label}>
-                          <dt className="text-[#6C757D] text-[12px] font-medium mb-1">{label}</dt>
-                          <dd className="text-[#1A1A1A] text-[14px]">{value || 'Not provided'}</dd>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
+                    <Section title="Contact Information">
+                      <Field label="Phone Number" value={selectedScholar.phone} />
+                      <Field label="Email Address" value={selectedScholar.email} />
+                    </Section>
+
+                    <Section title="In Case of Emergency">
+                      <Field label="Parent / Guardian Name" value={selectedScholar.emergencyContactName ?? selectedScholar.guardianName ?? selectedScholar.emergencyContact} />
+                      <Field label="Relationship" value={selectedScholar.emergencyContactRelationship} />
+                      <Field label="Contact Number" value={selectedScholar.emergencyContactPhone ?? selectedScholar.guardianContact ?? selectedScholar.emergencyPhone} />
+                    </Section>
+                  </div>
+
+                  <div className="space-y-6">
+                    <Section title="Academic Information">
+                      <Field label="Student ID" value={selectedScholar.studentId} />
+                      <Field label="Year Level" value={selectedScholar.yearLevel} />
+                      <Field label="Course / Strand" value={selectedScholar.course} />
+                      <Field label="Department / School" value={selectedScholar.department} />
+                    </Section>
+
+                    {selectedScholar.talentGroup === 'marching-band' && (
+                      <Section title="Training Assignment">
+                        <Field label="Assigned Instrument" value={selectedScholar.assignedInstrument ?? selectedScholar.assignedVoice ?? scholarConnections.traineeProfile?.instrument} />
+                      </Section>
+                    )}
+                  </div>
                 </div>
-
-                {/* Address Section */}
-                {selectedScholar.address && (
-                  <section aria-labelledby="address-heading" className="space-y-4">
-                    <h4 id="address-heading" className="text-[#7A1E1E] text-[16px] font-bold">Address</h4>
-                    <div className="p-4 bg-[#F8F9FA] rounded-lg border border-[#E0E0E0]">
-                      <p className="text-[#1A1A1A] text-[14px]">{selectedScholar.address}</p>
-                    </div>
-                  </section>
-                )}
 
                 {/* Connected Records */}
-                <section aria-labelledby="connected-records-heading" className="space-y-4">
-                  <h4 id="connected-records-heading" className="text-[#7A1E1E] text-[16px] font-bold">Connected Records</h4>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    {[
-                      { label: 'Evaluations', value: scholarConnections.evaluations.length },
-                      { label: 'Renewals', value: scholarConnections.scholarshipRenewals.length },
-                      { label: 'Documents', value: scholarConnections.documents.length },
-                      { label: 'Engagements', value: scholarConnections.engagements.length },
-                    ].map((item) => (
-                      <div key={item.label} className="p-3 bg-[#F8F9FA] rounded-lg border border-[#E0E0E0]">
-                        <p className="text-[11px] text-[#6C757D]">{item.label}</p>
-                        <p className="text-[20px] font-bold text-[#1A1A1A]">{item.value}</p>
+                <Section title="Connected Records">
+                  {[
+                    {
+                      key: 'evaluations',
+                      label: 'Final Evaluation',
+                      items: scholarConnections.evaluations,
+                      render: (evaluation: any) => ({
+                        title: `Rating: ${evaluation.rating ?? 'N/A'}`,
+                        detail: `${evaluation.adjectival_rating || 'No adjectival rating'} • ${formatDateLabel(evaluation.evaluation_date || evaluation.created_at)}`,
+                      }),
+                    },
+                    {
+                      key: 'renewals',
+                      label: 'Scholarship Renewals',
+                      items: scholarConnections.scholarshipRenewals,
+                      render: (renewal: any) => ({
+                        title: renewal.semester && renewal.year
+                          ? formatTermLabel(String(renewal.semester), Number(renewal.year))
+                          : 'Semester N/A',
+                        detail: `Status: ${renewal.status || 'pending'} • Submitted: ${formatDateLabel(renewal.created_at)}`,
+                      }),
+                    },
+                    {
+                      key: 'engagements',
+                      label: 'Completed Engagements',
+                      items: scholarConnections.engagements,
+                      render: (engagement: any) => ({
+                        title: engagement.event_name || 'Untitled event',
+                        detail: `${engagement.venue || 'Venue N/A'} • ${engagement.status || 'N/A'} • ${formatDateLabel(engagement.date)}`,
+                      }),
+                    },
+                  ].map((group) => (
+                    <div key={group.key} className="rounded-xl border border-[#F0E0E0] bg-white overflow-hidden">
+                      <div className="flex items-center justify-between px-4 py-3 bg-[#FBF7F7] border-b border-[#F0E0E0]">
+                        <p className="text-[#7A1E1E] text-[14px] font-semibold">{group.label}</p>
+                        <span className="min-w-[28px] text-center rounded-full bg-[#7A1E1E] px-2 py-0.5 text-[12px] font-bold text-white">
+                          {group.items.length}
+                        </span>
                       </div>
-                    ))}
-                  </div>
-
-                  {scholarConnections.traineeProfile && (
-                    <div className="p-4 bg-[#F8F9FA] rounded-lg border border-[#E0E0E0]">
-                      <h5 className="text-[#1A1A1A] text-[14px] font-semibold mb-3">Trainee Profile History</h5>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[13px]">
-                        <p><span className="text-[#6C757D]">Status:</span> {scholarConnections.traineeProfile.current_status || 'N/A'}</p>
-                        <p><span className="text-[#6C757D]">Completion:</span> {scholarConnections.traineeProfile.completion_rate ?? 0}%</p>
-                        <p><span className="text-[#6C757D]">Chapter:</span> {scholarConnections.traineeProfile.chapter || 'N/A'}</p>
-                        <p><span className="text-[#6C757D]">Joined:</span> {formatDateLabel(scholarConnections.traineeProfile.date_joined)}</p>
-                        {selectedScholar.talentGroup === 'marching-band' && (
-                          <p><span className="text-[#6C757D]">Instrument:</span> {scholarConnections.traineeProfile.instrument || 'N/A'}</p>
-                        )}
-                        {selectedScholar.talentGroup === 'glee-club' && (
-                          <p><span className="text-[#6C757D]">Voice:</span> {scholarConnections.traineeProfile.voice || 'N/A'}</p>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="p-4 bg-[#F8F9FA] rounded-lg border border-[#E0E0E0]">
-                      <h5 className="text-[#1A1A1A] text-[14px] font-semibold mb-3">Recent Evaluations</h5>
-                      {scholarConnections.evaluations.length > 0 ? (
-                        <ul className="space-y-2 max-h-48 overflow-y-auto">
-                          {scholarConnections.evaluations.map((evaluation: any) => (
-                            <li key={evaluation.id} className="p-2 bg-white rounded border border-[#E0E0E0]">
-                              <p className="text-[13px] font-medium text-[#1A1A1A]">Rating: {evaluation.rating ?? 'N/A'}</p>
-                              <p className="text-[12px] text-[#6C757D]">{evaluation.adjectival_rating || 'No adjectival rating'}</p>
-                              <p className="text-[12px] text-[#6C757D]">{formatDateLabel(evaluation.evaluation_date || evaluation.created_at)}</p>
-                            </li>
-                          ))}
+                      {group.items.length > 0 ? (
+                        <ul className="divide-y divide-[#F0E0E0] max-h-48 overflow-y-auto">
+                          {group.items.map((item: any, index: number) => {
+                            const row = group.render(item);
+                            return (
+                              <li key={item.id ?? index} className="px-4 py-3">
+                                <p className="text-[#1A1A1A] text-[14px] font-medium">{row.title}</p>
+                                <p className="text-[#6C757D] text-[12px] mt-0.5">{row.detail}</p>
+                              </li>
+                            );
+                          })}
                         </ul>
                       ) : (
-                        <p className="text-[13px] text-[#6C757D]">No evaluations found.</p>
+                        <p className="px-4 py-3 text-[#6C757D] text-[13px]">No records yet.</p>
                       )}
                     </div>
-
-                    <div className="p-4 bg-[#F8F9FA] rounded-lg border border-[#E0E0E0]">
-                      <h5 className="text-[#1A1A1A] text-[14px] font-semibold mb-3">Scholarship Renewals</h5>
-                      {scholarConnections.scholarshipRenewals.length > 0 ? (
-                        <ul className="space-y-2 max-h-48 overflow-y-auto">
-                          {scholarConnections.scholarshipRenewals.map((renewal: any) => (
-                            <li key={renewal.id} className="p-2 bg-white rounded border border-[#E0E0E0]">
-                              <p className="text-[13px] font-medium text-[#1A1A1A]">{renewal.semester || 'Semester N/A'} {renewal.year || ''}</p>
-                              <p className="text-[12px] text-[#6C757D]">Status: {renewal.status || 'pending'}</p>
-                              <p className="text-[12px] text-[#6C757D]">Submitted: {formatDateLabel(renewal.created_at)}</p>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="text-[13px] text-[#6C757D]">No renewals found.</p>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="p-4 bg-[#F8F9FA] rounded-lg border border-[#E0E0E0]">
-                      <h5 className="text-[#1A1A1A] text-[14px] font-semibold mb-3">Documents</h5>
-                      {scholarConnections.documents.length > 0 ? (
-                        <ul className="space-y-2 max-h-48 overflow-y-auto">
-                          {scholarConnections.documents.map((doc: any) => (
-                            <li key={doc.id} className="p-2 bg-white rounded border border-[#E0E0E0]">
-                              <p className="text-[13px] font-medium text-[#1A1A1A]">{doc.title || doc.file_name || 'Untitled document'}</p>
-                              <p className="text-[12px] text-[#6C757D]">{doc.category || 'Uncategorized'} • {doc.file_type || 'File'}</p>
-                              <p className="text-[12px] text-[#6C757D]">Uploaded: {formatDateLabel(doc.created_at)}</p>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="text-[13px] text-[#6C757D]">No documents found.</p>
-                      )}
-                    </div>
-
-                    <div className="p-4 bg-[#F8F9FA] rounded-lg border border-[#E0E0E0]">
-                      <h5 className="text-[#1A1A1A] text-[14px] font-semibold mb-3">Related Engagements</h5>
-                      {scholarConnections.engagements.length > 0 ? (
-                        <ul className="space-y-2 max-h-48 overflow-y-auto">
-                          {scholarConnections.engagements.map((engagement: any) => (
-                            <li key={engagement.id} className="p-2 bg-white rounded border border-[#E0E0E0]">
-                              <p className="text-[13px] font-medium text-[#1A1A1A]">{engagement.event_name || 'Untitled event'}</p>
-                              <p className="text-[12px] text-[#6C757D]">{engagement.venue || 'Venue N/A'} • {engagement.status || 'N/A'}</p>
-                              <p className="text-[12px] text-[#6C757D]">{formatDateLabel(engagement.date)}</p>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="text-[13px] text-[#6C757D]">No engagements found.</p>
-                      )}
-                    </div>
-                  </div>
-                </section>
+                  ))}
+                </Section>
 
 
-                {/* Role Badge */}
-                <div className="p-4 bg-blue-50 border-l-4 border-blue-600 rounded-lg">
-                  <p className="text-sm font-medium text-blue-900">Role: Scholar</p>
-                  <p className="text-xs text-blue-700 mt-1">This is a scholar account managed by the talent group director.</p>
-                </div>
 
-                {/* Admin Edit Section */}
-                {!isEditingScholar ? (
-                  <div className="flex justify-end">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="border border-[#7A1E1E] text-[#7A1E1E] hover:bg-[#7A1E1E] hover:text-white"
-                      onClick={() => {
-                        setScholarEditForm({
-                          name: selectedScholar?.name ?? '',
-                          phone: selectedScholar?.phone ?? '',
-                          yearLevel: selectedScholar?.yearLevel ?? '',
-                          course: selectedScholar?.course ?? '',
-                          department: selectedScholar?.department ?? '',
-                          address: selectedScholar?.address ?? '',
-                          talentGroup: selectedScholar?.talentGroup ?? '',
-                        });
-                        setIsEditingScholar(true);
-                      }}
-                    >
-                      Edit Profile
-                    </Button>
-                  </div>
-                ) : (
-                  <section aria-labelledby="edit-scholar-heading" className="p-4 bg-white rounded-lg border border-[#7A1E1E]/30 space-y-3">
-                    <h4 id="edit-scholar-heading" className="text-[#7A1E1E] text-[15px] font-bold">Edit Scholar Profile</h4>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {[
-                        { label: 'Name',       key: 'name',        placeholder: 'Full name' },
-                        { label: 'Phone',      key: 'phone',       placeholder: '+63 XXX XXX XXXX' },
-                        { label: 'Year Level', key: 'yearLevel',   placeholder: 'e.g., 2nd Year' },
-                        { label: 'Course',     key: 'course',      placeholder: 'e.g., BSED' },
-                        { label: 'Department', key: 'department',  placeholder: 'e.g., CAS' },
-                      ].map(({ label, key, placeholder }) => (
-                        <div key={key}>
-                          <label className="text-[12px] text-[#6C757D] block mb-1">{label}</label>
-                          <input
-                            type="text"
-                            className="w-full border border-[#D1D5DC] rounded-md px-3 py-1.5 text-[13px] bg-white"
-                            placeholder={placeholder}
-                            value={scholarEditForm[key as keyof typeof scholarEditForm]}
-                            onChange={(e) => setScholarEditForm(prev => ({ ...prev, [key]: e.target.value }))}
-                          />
-                        </div>
-                      ))}
-                      <div>
-                        <label className="text-[12px] text-[#6C757D] block mb-1">Talent Group</label>
-                        <select
-                          className="w-full border border-[#D1D5DC] rounded-md px-3 py-1.5 text-[13px] bg-white"
-                          value={scholarEditForm.talentGroup}
-                          onChange={(e) => setScholarEditForm(prev => ({ ...prev, talentGroup: e.target.value }))}
-                        >
-                          <option value="">— Unassigned —</option>
-                          <option value="marching-band">Marching Band</option>
-                          <option value="majorettes">Majorettes</option>
-                          <option value="glee-club">Glee Club</option>
-                          <option value="dance-club">Dance Club</option>
-                        </select>
-                      </div>
-                    </div>
-                    <div>
-                      <label className="text-[12px] text-[#6C757D] block mb-1">Address</label>
-                      <textarea
-                        className="w-full border border-[#D1D5DC] rounded-md px-3 py-1.5 text-[13px] bg-white resize-none"
-                        rows={2}
-                        placeholder="Full address"
-                        value={scholarEditForm.address}
-                        onChange={(e) => setScholarEditForm(prev => ({ ...prev, address: e.target.value }))}
-                      />
-                    </div>
-                    <div className="flex gap-2 justify-end pt-1">
-                      <Button size="sm" variant="outline" onClick={() => setIsEditingScholar(false)} disabled={isSavingScholar}>Cancel</Button>
-                      <Button size="sm" className="bg-[#7A1E1E] text-white hover:bg-[#6A1919]" onClick={() => void handleUpdateScholar()} disabled={isSavingScholar}>
-                        {isSavingScholar ? 'Saving…' : 'Save Changes'}
-                      </Button>
-                    </div>
-                  </section>
-                )}
               </div>
             ) : null}
           </ScrollArea>
@@ -2537,255 +2346,170 @@ export function AdminDashboard({
         </DialogContent>
       </Dialog>
 
-      {/* ── Renewal Details Dialog ────────────────────────────────────────────── */}
-      <Dialog open={showRenewalDetails} onOpenChange={setShowRenewalDetails}>
-        <DialogContent className="max-w-[95vw] sm:max-w-[700px] max-h-[90vh] overflow-y-auto border-[1.6px] border-[#E0E0E0] shadow-xl rounded-xl">
-          <DialogHeader>
-            <DialogTitle className="text-[#7A1E1E] text-[20px] font-bold">Scholarship Renewal Evaluation</DialogTitle>
-            <DialogDescription className="text-[#6C757D] text-[14px]">
-              View complete evaluation endorsed by Director
-            </DialogDescription>
-          </DialogHeader>
-          
-          <ScrollArea className="h-[calc(80vh-150px)] pr-4">
-            {selectedRenewal && (
-              <div className="space-y-6 pb-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <section aria-labelledby="renewal-scholar-heading" className="p-4 bg-[#F8F9FA] rounded-lg border border-[#E0E0E0]">
-                    <h3 id="renewal-scholar-heading" className="text-[#7A1E1E] text-[16px] font-bold mb-3">Scholar Information</h3>
-                    <dl className="space-y-3">
-                      <div>
-                        <dt className="text-[#6C757D] text-[12px] mb-1">Full Name</dt>
-                        <dd className="text-[#1A1A1A] text-[14px] font-medium">{selectedRenewal.scholarName}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-[#6C757D] text-[12px] mb-1">Student ID</dt>
-                        <dd className="text-[#1A1A1A] text-[14px] font-medium">{selectedRenewal.studentId}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-[#6C757D] text-[12px] mb-1">Talent Group</dt>
-                        <dd>
-                          <Badge 
-                            className="text-white text-[12px] mt-1" 
-                            style={{ backgroundColor: getTalentGroupColor(selectedRenewal.talentGroup) }}
-                          >
-                            {getTalentGroupName(selectedRenewal.talentGroup)}
-                          </Badge>
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[#6C757D] text-[12px] mb-1">Submission Date</dt>
-                        <dd className="text-[#1A1A1A] text-[14px] font-medium">{selectedRenewal.submittedDate}</dd>
-                      </div>
-                    </dl>
-                  </section>
+      {/* ── Attachment Preview Dialog ─────────────────────────────────────────── */}
+      <Dialog
+        open={Boolean(selectedEngagementRequest)}
+        onOpenChange={(open) => {
+          if (!open) setSelectedEngagementRequest(null);
+        }}
+      >
+        <DialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto">
+          {selectedEngagementRequest && (
+            <>
+              <DialogHeader className="pb-0">
+                <DialogTitle className="text-[#7A1E1E] text-lg font-semibold break-words">
+                  {selectedEngagementRequest.eventName}
+                </DialogTitle>
+                <DialogDescription className="text-sm text-[#6C757D]">
+                  Full details of this engagement request
+                </DialogDescription>
+              </DialogHeader>
 
-                  <section aria-labelledby="renewal-educational-heading" className="p-4 bg-[#F8F9FA] rounded-lg border border-[#E0E0E0]">
-                    <h3 id="renewal-educational-heading" className="text-[#7A1E1E] text-[16px] font-bold mb-3">Educational Information</h3>
-                    <dl className="space-y-3">
+              <div className="py-3 border-b border-[#E0E0E0]">
+                <p className="font-semibold text-[#3D3D3D] leading-tight capitalize">
+                  {selectedEngagementRequest.eventType || 'Event'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6 py-4">
+                <div className="space-y-4">
+                  <h3 className="text-[#7A1E1E] font-semibold text-sm border-b border-[#E0E0E0] pb-1">Event Information</h3>
+                  <div className="space-y-3">
+                    <div>
+                      <p className="text-xs text-[#9E9E9E]">Date</p>
+                      <p className="text-sm text-[#3D3D3D]">{selectedEngagementRequest.date || 'N/A'}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#9E9E9E]">Time</p>
+                      <p className="text-sm text-[#3D3D3D]">
+                        {selectedEngagementRequest.time
+                          ? (selectedEngagementRequest.endTime
+                            ? `${selectedEngagementRequest.time} – ${selectedEngagementRequest.endTime}`
+                            : selectedEngagementRequest.time)
+                          : 'N/A'}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#9E9E9E]">Venue</p>
+                      <p className="text-sm text-[#3D3D3D] break-words">{selectedEngagementRequest.venue || 'N/A'}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#9E9E9E]">Description</p>
+                      <p className="text-sm text-[#3D3D3D] leading-relaxed break-words whitespace-pre-line">
+                        {stripAttireLine(selectedEngagementRequest.description) || '—'}
+                      </p>
+                    </div>
+                    {selectedEngagementRequest.groups?.length > 0 && (
                       <div>
-                        <dt className="text-[#6C757D] text-[12px] mb-1">Course</dt>
-                        <dd className="text-[#1A1A1A] text-[14px] font-medium">{selectedRenewal.course}</dd>
+                        <p className="text-xs text-[#9E9E9E] mb-1">Talent groups</p>
+                        <div className="flex flex-wrap gap-1">
+                          {selectedEngagementRequest.groups.map((group: string) => (
+                            <Badge
+                              key={group}
+                              className="text-white text-[11px]"
+                              style={{ backgroundColor: getTalentGroupColor(group) }}
+                            >
+                              {getTalentGroupName(group)}
+                            </Badge>
+                          ))}
+                        </div>
                       </div>
-                      <div>
-                        <dt className="text-[#6C757D] text-[12px] mb-1">Year Level</dt>
-                        <dd className="text-[#1A1A1A] text-[14px] font-medium">{selectedRenewal.yearLevel}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-[#6C757D] text-[12px] mb-1">Current GPA</dt>
-                        <dd className="text-[#1A1A1A] text-[20px] font-bold">{selectedRenewal.academicGPA}</dd>
-                      </div>
-                    </dl>
-                  </section>
+                    )}
+                  </div>
                 </div>
 
-                {/* Detailed Evaluation Breakdown */}
-                {selectedRenewal.evaluation && (
-                  <section aria-labelledby="evaluation-breakdown-heading" className="p-4 bg-white rounded-lg border border-[#E0E0E0]">
-                    <h3 id="evaluation-breakdown-heading" className="text-[#7A1E1E] text-[16px] font-bold mb-4">Detailed Performance Evaluation</h3>
-                    
-                    {selectedRenewal.evaluation.sectionA && (
-                      <div className="mb-4 p-3 bg-[#F8F9FA] rounded-lg">
-                        <h4 className="text-[#1A1A1A] text-[14px] font-bold mb-3">Section A: Attendance &amp; Punctuality</h4>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
-                          <div><span className="text-[#6C757D]">Reports on time:</span> <span className="font-bold">{selectedRenewal.evaluation.sectionA.reportsOnTime}/5</span></div>
-                          <div><span className="text-[#6C757D]">Reports regularly:</span> <span className="font-bold">{selectedRenewal.evaluation.sectionA.reportsRegularly}/5</span></div>
-                          <div><span className="text-[#6C757D]">Practices on time:</span> <span className="font-bold">{selectedRenewal.evaluation.sectionA.practicesOnTime}/5</span></div>
-                          <div><span className="text-[#6C757D]">Practices regularly:</span> <span className="font-bold">{selectedRenewal.evaluation.sectionA.practicesRegularly}/5</span></div>
-                          <div><span className="text-[#6C757D]">No unnecessary absence:</span> <span className="font-bold">{selectedRenewal.evaluation.sectionA.noUnnecessaryAbsence}/5</span></div>
-                          <div><span className="text-[#6C757D]">Mastery of tasks:</span> <span className="font-bold">{selectedRenewal.evaluation.sectionA.mastersyTasks}/5</span></div>
-                          <div><span className="text-[#6C757D]">Maintains cleanliness:</span> <span className="font-bold">{selectedRenewal.evaluation.sectionA.maintainsCleanliness}/5</span></div>
-                        </div>
-                      </div>
-                    )}
-
-                    {selectedRenewal.evaluation.sectionB && (
-                      <div className="mb-4 p-3 bg-[#F8F9FA] rounded-lg">
-                        <h4 className="text-[#1A1A1A] text-[14px] font-bold mb-3">Section B: Commitment &amp; Dedication</h4>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
-                          <div><span className="text-[#6C757D]">Improvement interest:</span> <span className="font-bold">{selectedRenewal.evaluation.sectionB.improvementInterest}/5</span></div>
-                          <div><span className="text-[#6C757D]">Performance interest:</span> <span className="font-bold">{selectedRenewal.evaluation.sectionB.performanceInterest}/5</span></div>
-                          <div><span className="text-[#6C757D]">Work ethic:</span> <span className="font-bold">{selectedRenewal.evaluation.sectionB.workEthic}/5</span></div>
-                          <div><span className="text-[#6C757D]">Initiative:</span> <span className="font-bold">{selectedRenewal.evaluation.sectionB.initiative}/5</span></div>
-                          <div><span className="text-[#6C757D]">Efficiency:</span> <span className="font-bold">{selectedRenewal.evaluation.sectionB.efficiency}/5</span></div>
-                        </div>
-                      </div>
-                    )}
-
-                    {selectedRenewal.evaluation.sectionC && (
-                      <div className="mb-4 p-3 bg-[#F8F9FA] rounded-lg">
-                        <h4 className="text-[#1A1A1A] text-[14px] font-bold mb-3">Section C: Interpersonal Skills</h4>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
-                          <div><span className="text-[#6C757D]">Teamwork:</span> <span className="font-bold">{selectedRenewal.evaluation.sectionC.teamwork}/5</span></div>
-                          <div><span className="text-[#6C757D]">Tact:</span> <span className="font-bold">{selectedRenewal.evaluation.sectionC.tact}/5</span></div>
-                          <div><span className="text-[#6C757D]">Courtesy:</span> <span className="font-bold">{selectedRenewal.evaluation.sectionC.courtesy}/5</span></div>
-                          <div><span className="text-[#6C757D]">Disposition:</span> <span className="font-bold">{selectedRenewal.evaluation.sectionC.disposition}/5</span></div>
-                        </div>
-                      </div>
-                    )}
-
-                    {(selectedRenewal.evaluation?.overallRating || selectedRenewal.evaluation?.adjectivalRating || selectedRenewal.evaluation?.recommendForRenewal !== undefined) && (
-                      <div className="mb-4 p-4 bg-gradient-to-r from-[#7A1E1E]/10 to-transparent rounded-lg border border-[#7A1E1E]/20">
-                        <h4 className="text-[#7A1E1E] text-[14px] font-bold mb-3">Overall Evaluation Summary</h4>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-center">
-                          {selectedRenewal.evaluation.overallRating && (
-                            <div>
-                              <p className="text-[#6C757D] text-[12px] mb-1">Overall Rating</p>
-                              <p className="text-[#7A1E1E] text-[24px] font-bold">{selectedRenewal.evaluation.overallRating}/5.00</p>
-                            </div>
-                          )}
-                          {selectedRenewal.evaluation.adjectivalRating && (
-                            <div>
-                              <p className="text-[#6C757D] text-[12px] mb-1">Adjectival Rating</p>
-                              <p className="text-[#1A1A1A] text-[18px] font-bold">{selectedRenewal.evaluation.adjectivalRating}</p>
-                            </div>
-                          )}
-                          {selectedRenewal.evaluation.recommendForRenewal !== undefined && (
-                            <div>
-                              <p className="text-[#6C757D] text-[12px] mb-1">Renewal Recommendation</p>
-                              <Badge className={selectedRenewal.evaluation.recommendForRenewal ? "bg-green-600 text-white text-[12px]" : "bg-red-600 text-white text-[12px]"}>
-                                {selectedRenewal.evaluation.recommendForRenewal ? "Recommended" : "Not Recommended"}
-                              </Badge>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {selectedRenewal.scholarshipPercentage && (
-                      <div className="p-4 bg-gradient-to-br from-[#7A1E1E] to-[#6A1919] rounded-lg text-center">
-                        <GraduationCap className="w-10 h-10 text-white mx-auto mb-2" aria-hidden="true" />
-                        <p className="text-white text-[12px] mb-1">Scholarship Grant</p>
-                        <p className="text-white text-[32px] font-bold" aria-label={`${selectedRenewal.scholarshipPercentage} percent scholarship`}>
-                          {selectedRenewal.scholarshipPercentage}%
-                        </p>
-                      </div>
-                    )}
-                  </section>
-                )}
-
-                {/* Performance Feedback */}
-                <section aria-labelledby="feedback-heading" className="p-4 bg-white rounded-lg border border-[#E0E0E0]">
-                  <h3 id="feedback-heading" className="text-[#7A1E1E] text-[16px] font-bold mb-3">Performance Feedback</h3>
-                  
-                  {selectedRenewal.evaluation?.strengths || selectedRenewal.evaluation?.improvements ? (
-                    <div className="space-y-4">
-                      {selectedRenewal.evaluation.strengths && (
-                        <div className="p-4 bg-green-50 rounded-lg border border-green-200">
-                          <h4 className="text-green-800 text-[14px] font-bold mb-2">Strengths</h4>
-                          <p className="text-green-900 text-[14px] leading-[22px]">
-                            {selectedRenewal.evaluation.strengths}
-                          </p>
-                        </div>
-                      )}
-                      
-                      {selectedRenewal.evaluation.improvements && (
-                        <div className="p-4 bg-blue-50 rounded-lg border border-blue-200">
-                          <h4 className="text-blue-800 text-[14px] font-bold mb-2">Areas for Improvement</h4>
-                          <p className="text-blue-900 text-[14px] leading-[22px]">
-                            {selectedRenewal.evaluation.improvements}
-                          </p>
-                        </div>
-                      )}
-                      
-                      <div className="flex items-center space-x-2 text-[#6C757D] text-[12px] pt-3 border-t border-[#E0E0E0]">
-                        <User className="w-4 h-4" aria-hidden="true" />
-                        <span>Evaluated by: <strong>{selectedRenewal.directorName}</strong></span>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="p-4 bg-[#F8F9FA] rounded-lg">
-                      <p className="text-[#1A1A1A] text-[14px] leading-[22px] mb-3">
-                        {selectedRenewal.directorRemarks}
+                <div className="space-y-4">
+                  <h3 className="text-[#7A1E1E] font-semibold text-sm border-b border-[#E0E0E0] pb-1">Organizer Information</h3>
+                  <div className="space-y-3">
+                    <div>
+                      <p className="text-xs text-[#9E9E9E]">Requested by</p>
+                      <p className="text-sm text-[#3D3D3D] break-words">
+                        {selectedEngagementRequest.requestedBy || 'Unknown'}
+                        {selectedEngagementRequest.organization ? ` (${selectedEngagementRequest.organization})` : ''}
                       </p>
-                      <div className="flex items-center space-x-2 text-[#6C757D] text-[12px] pt-3 border-t border-[#E0E0E0]">
-                        <User className="w-4 h-4" aria-hidden="true" />
-                        <span>Evaluated by: <strong>{selectedRenewal.directorName}</strong></span>
-                      </div>
                     </div>
-                  )}
-                </section>
+                    <div>
+                      <p className="text-xs text-[#9E9E9E]">Organization Name</p>
+                      <p className="text-sm text-[#3D3D3D] break-words">{selectedEngagementRequest.organization || 'N/A'}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#9E9E9E]">Contact Person</p>
+                      <p className="text-sm text-[#3D3D3D] break-words">{selectedEngagementRequest.contactPerson || 'N/A'}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#9E9E9E]">Contact Email</p>
+                      <p className="text-sm text-[#3D3D3D] break-all">{selectedEngagementRequest.contactEmail || 'N/A'}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#9E9E9E]">Contact Phone</p>
+                      <p className="text-sm text-[#3D3D3D] break-words">{selectedEngagementRequest.contactPhone || 'N/A'}</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
 
-                {selectedRenewal.documents && selectedRenewal.documents.length > 0 && (
-                  <section aria-labelledby="attached-docs-heading" className="p-4 bg-white rounded-lg border border-[#E0E0E0]">
-                    <h3 id="attached-docs-heading" className="text-[#7A1E1E] text-[16px] font-bold mb-3">Attached Documents</h3>
-                    <ul className="space-y-2">
-                      {selectedRenewal.documents.map((doc: string, index: number) => (
-                        <li key={index} className="flex items-center space-x-3 p-3 bg-[#F8F9FA] rounded-lg">
-                          <FileText className="w-5 h-5 text-[#7A1E1E]" aria-hidden="true" />
-                          <span className="text-[#1A1A1A] text-[14px] flex-1">{doc}</span>
-                          <Badge className="bg-[#E0E0E0] text-[#6C757D] border-0">PDF</Badge>
+              <div className="space-y-3 border-t border-[#E0E0E0] pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-[#7A1E1E] font-semibold text-sm">Attendance (view only)</h3>
+                  <Badge variant="outline" className="shrink-0">
+                    {selectedEngagementRequest.status === 'completed' ? 'Completed' : 'Not yet marked completed'}
+                  </Badge>
+                </div>
+                {engagementAttendanceLoading ? (
+                  <p className="text-sm text-[#6C757D]">Loading attendance...</p>
+                ) : engagementAttendance.length === 0 ? (
+                  <p className="text-sm text-[#9E9E9E]">No attendance recorded yet.</p>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      <Badge className="bg-green-600">Present: {engagementAttendance.filter(r => r.status === 'present').length}</Badge>
+                      <Badge className="bg-red-600">Absent: {engagementAttendance.filter(r => r.status === 'absent').length}</Badge>
+                      <Badge className="bg-amber-500">Excused: {engagementAttendance.filter(r => r.status === 'excused').length}</Badge>
+                    </div>
+                    <ul className="space-y-1 max-h-[180px] overflow-y-auto text-sm">
+                      {engagementAttendance.map((row) => (
+                        <li key={row.id} className="flex justify-between gap-2 px-3 py-2 border border-[#E0E0E0] rounded-lg bg-white">
+                          <span className="truncate">{row.user?.name ?? `Scholar #${row.user_id}`}</span>
+                          <span className="capitalize text-[#6C757D] shrink-0">{row.status}</span>
                         </li>
                       ))}
                     </ul>
-                  </section>
+                  </>
                 )}
-
-                <section aria-labelledby="renewal-admin-review-heading" className="p-4 bg-white rounded-lg border border-[#E0E0E0] space-y-3">
-                  <h3 id="renewal-admin-review-heading" className="text-[#7A1E1E] text-[16px] font-bold">Admin Review Decision</h3>
-                  <p className="text-[13px] text-[#6C757D]">
-                    Current status: <span className="font-medium text-[#1A1A1A] capitalize">{selectedRenewal.status || 'pending'}</span>
-                  </p>
-                  <div>
-                    <label htmlFor="renewal-review-notes" className="text-[#1A1A1A] text-[14px] mb-2 block">Review Notes</label>
-                    <Textarea
-                      id="renewal-review-notes"
-                      placeholder="Add optional notes for this renewal decision"
-                      value={renewalReviewNotes}
-                      onChange={(e) => setRenewalReviewNotes(e.target.value)}
-                      className="border-[#D1D5DC] bg-white"
-                      rows={3}
-                    />
-                  </div>
-                  {selectedRenewal.reviewedAt && (
-                    <p className="text-[12px] text-[#6C757D]">Reviewed at: {formatDateLabel(selectedRenewal.reviewedAt)}</p>
-                  )}
-                  <div className="flex flex-col sm:flex-row gap-2 sm:justify-end">
-                    <Button
-                      type="button"
-                      onClick={() => void handleReviewRenewal('approved')}
-                      disabled={isReviewingRenewal}
-                      className="bg-green-600 hover:bg-green-700 text-white"
-                    >
-                      <CheckCircle className="w-4 h-4 mr-2" aria-hidden="true" />Approve Renewal
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      onClick={() => void handleReviewRenewal('rejected')}
-                      disabled={isReviewingRenewal}
-                    >
-                      <XCircle className="w-4 h-4 mr-2" aria-hidden="true" />Reject Renewal
-                    </Button>
-                  </div>
-                </section>
               </div>
-            )}
-          </ScrollArea>
+
+              <div className="space-y-3 border-t border-[#E0E0E0] pt-4">
+                <h3 className="text-[#7A1E1E] font-semibold text-sm">Attachments</h3>
+                {(selectedEngagementRequest.attachmentList ?? []).length > 0 ? (
+                  <div className="space-y-2">
+                    {selectedEngagementRequest.attachmentList.map((att: { name: string; index: number }) => (
+                      <ExpandableEngagementAttachment
+                        key={`${selectedEngagementRequest.id}-${att.index}`}
+                        engagementId={selectedEngagementRequest.attachmentEngagementId}
+                        attachmentIndex={att.index}
+                        name={att.name}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-[#9E9E9E]">No attachments uploaded.</p>
+                )}
+              </div>
+
+              <DialogFooter className="pt-2">
+                <Button
+                  variant="outline"
+                  className="border-[#7A1E1E] text-[#7A1E1E] hover:bg-[#7A1E1E] hover:text-white"
+                  onClick={() => setSelectedEngagementRequest(null)}
+                >
+                  Close
+                </Button>
+              </DialogFooter>
+            </>
+          )}
         </DialogContent>
       </Dialog>
 
-      {/* ── Attachment Preview Dialog ─────────────────────────────────────────── */}
       <Dialog open={showAttachmentPreview} onOpenChange={setShowAttachmentPreview}>
         <DialogContent className="max-w-[95vw] sm:max-w-7xl h-[90vh] flex flex-col p-0 border-[1.6px] border-[#E0E0E0] shadow-xl rounded-xl overflow-hidden">
           <DialogHeader className="px-6 pt-6 pb-4 border-b border-[#E0E0E0]">
@@ -2807,17 +2531,17 @@ export function AdminDashboard({
                         <FileText className="w-16 h-16 mx-auto mb-4 text-[#7A1E1E]" aria-hidden="true" />
                         <h3 className="text-lg font-medium mb-2">PDF Document</h3>
                         <p className="text-sm text-[#6C757D] mb-4">{selectedAttachment.name}</p>
-                        <p className="text-xs text-[#6C757D] mb-6">
-                          In production, this would display the actual PDF content using a PDF viewer component.
-                        </p>
-                        <div className="space-y-2 text-left bg-[#F8F9FA] p-4 rounded-lg">
-                          <p className="text-sm"><strong>Sample Document Content:</strong></p>
-                          <p className="text-sm text-[#6C757D]">This is a preview of the engagement event contract or formality document.</p>
-                          <p className="text-sm text-[#6C757D] mt-2">
-                            The document contains details about the event requirements, performance expectations, 
-                            venue arrangements, and other important information related to the talent group engagement.
+                        {attachmentPreviewUrl ? (
+                          <iframe
+                            src={attachmentPreviewUrl}
+                            title={selectedAttachment.name}
+                            className="w-full h-[62vh] border border-[#E0E0E0] rounded-lg"
+                          />
+                        ) : (
+                          <p className="text-xs text-[#6C757D] mb-6">
+                            {isAttachmentPreviewLoading ? 'Loading event attachment...' : 'The event attachment could not be previewed.'}
                           </p>
-                        </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -2826,7 +2550,11 @@ export function AdminDashboard({
                     <FileText className="w-16 h-16 mx-auto mb-4 text-[#7A1E1E]" aria-hidden="true" />
                     <h3 className="text-lg font-medium mb-2">Document Preview</h3>
                     <p className="text-sm text-[#6C757D]">{selectedAttachment.name}</p>
-                    <p className="text-xs text-[#6C757D] mt-4">Document preview available in production</p>
+                    <p className="text-xs text-[#6C757D] mt-4">
+                      {isAttachmentPreviewLoading
+                        ? 'Loading event attachment...'
+                        : 'Use Download to save the authorized file.'}
+                    </p>
                   </div>
                 )}
               </div>
@@ -2835,7 +2563,17 @@ export function AdminDashboard({
           <div className="px-6 py-4 border-t border-[#E0E0E0] flex justify-end items-center shrink-0">
             <Button
               onClick={() => {
-                toast.success(`Downloaded ${selectedAttachment?.name}`);
+                if (attachmentPreviewUrl && selectedAttachment) {
+                  const link = window.document.createElement('a');
+                  link.href = attachmentPreviewUrl;
+                  link.download = selectedAttachment.name || 'event-attachment';
+                  window.document.body.appendChild(link);
+                  link.click();
+                  window.document.body.removeChild(link);
+                  toast.success(`Downloaded ${selectedAttachment.name}.`);
+                  return;
+                }
+                toast.info('The event attachment is not available to download.');
               }}
               className="border border-[#CBD5E1] bg-[#F8FAFC] text-[#0F172A] hover:bg-[#F1F5F9] hover:border-[#94A3B8] min-h-[44px] rounded-[10px]"
               aria-label={`Download ${selectedAttachment?.name}`}

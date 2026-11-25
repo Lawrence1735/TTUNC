@@ -50,10 +50,10 @@ export function DashboardQuickStatCard({
       tabIndex={onClick ? 0 : undefined}
       onKeyDown={onClick ? handleKeyDown : undefined}
     >
-      <CardContent className="px-2 py-2 sm:px-3 sm:py-2 pointer-events-auto">
-        <p className="text-[10px] text-[#64748B] leading-tight">{label}</p>
+      <CardContent className="px-3 py-3 sm:px-4 sm:py-3 pointer-events-auto">
+        <p className="text-sm text-[#64748B] leading-tight">{label}</p>
         <p
-          className={`text-[12px] sm:text-[14px] font-bold leading-tight ${
+          className={`text-[22px] sm:text-2xl font-bold leading-tight ${
             isZeroValue ? 'text-[#CBD5E1]' : 'text-[#0F172A]'
           }`}
         >

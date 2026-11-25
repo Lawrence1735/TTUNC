@@ -20,11 +20,13 @@ interface TalentTrackLoginProps {
   ) => Promise<{ success: boolean; error?: string }> | void;
   onBack?: () => void;
   onNavigate?: (page: string) => void;
+  /** Informational message shown above the form, e.g. after a forced sign-out. */
+  notice?: string | null;
 }
 
 export const TalentTrackLogin: React.FC<
   TalentTrackLoginProps
-> = ({ onLogin, onBack, onNavigate }) => {
+> = ({ onLogin, onBack, onNavigate, notice }) => {
   const [formData, setFormData] = useState<LoginFormData>({
     role: "",
     email: "",
@@ -153,6 +155,14 @@ export const TalentTrackLogin: React.FC<
 
           {/* Login Form */}
           <form onSubmit={handleSubmit} className="space-y-4">
+            {notice && (
+              <div
+                className="rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] px-3 py-2 text-sm text-[#166534]"
+                role="status"
+              >
+                {notice}
+              </div>
+            )}
             {formError && (
               <div
                 className="rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-sm text-[#B91C1C]"
@@ -194,7 +204,8 @@ export const TalentTrackLogin: React.FC<
                     Select role
                   </option>
                   <option value="director">Director</option>
-                  <option value="admin">Admin</option>
+                  <option value="ssfgo">SSFGO</option>
+                  <option value="cultural_arts_head">Head, Cultural and Performing Arts</option>
                   <option value="scholar">
                     Scholar
                   </option>

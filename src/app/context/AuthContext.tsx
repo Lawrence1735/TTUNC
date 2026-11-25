@@ -15,7 +15,11 @@ import React, {
   useState,
 } from 'react';
 import { authService, type AuthUser } from '../services/authService';
-import { clearToken, getToken } from '../services/api';
+import {
+  clearToken,
+  getToken,
+  registerAuthStateChangeHandler,
+} from '../services/api';
 import { type AxiosError } from 'axios';
 
 // ── Context shape ─────────────────────────────────────────────────────────────
@@ -31,6 +35,8 @@ interface AuthContextValue {
   ) => Promise<{ success: boolean; user?: AuthUser; error?: string }>;
   /** Call on logout button */
   logout: () => Promise<void>;
+  /** Reload the signed-in user from the server. */
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -41,6 +47,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     authService.getStoredUser(),
   );
   const [isLoading, setIsLoading] = useState(false);
+
+  useEffect(() => {
+    const unregister = registerAuthStateChangeHandler(() => {
+      if (!getToken()) setUser(null);
+    });
+
+    return () => {
+      unregister();
+    };
+  }, []);
 
   /**
    * On mount, if we have a token, verify it against the server.
@@ -105,6 +121,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const refreshUser = useCallback(async () => {
+    const freshUser = await authService.me();
+    setUser(freshUser);
+  }, []);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -112,8 +133,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isAuthenticated: !!user,
       login,
       logout,
+      refreshUser,
     }),
-    [user, isLoading, login, logout],
+    [user, isLoading, login, logout, refreshUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

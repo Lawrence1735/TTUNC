@@ -1,156 +1,76 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import engagementService from '../services/engagementService';
 import { api } from '../services/api';
-import trainingClient from '../../api/trainingClient';
 import { Button } from './ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Badge } from './ui/badge';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Textarea } from './ui/textarea';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
+import { SearchField } from './ui/search-filter';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { ScrollArea } from './ui/scroll-area';
-import { Calendar, MapPin, Clock, Users, Music, Plus, CheckCircle, XCircle, Edit, Trash2, Upload, FileText, Download, AlertCircle, Send } from './ui/icons';
+import { Calendar, MapPin, Clock, Users, Music, Plus, CheckCircle, XCircle, FileText, Download, Eye, AlertCircle } from './ui/icons';
 import { toast } from 'sonner';
 import { DashboardQuickStatCard } from './ui/DashboardQuickStatCard';
 
+const isInteractiveTarget = (target: EventTarget) =>
+  target instanceof Element && target.closest('button, a') !== null;
+
 interface DirectorEngagementRehearsalViewProps {
   talentGroup: string;
+  onEventsChanged?: () => Promise<void>;
+  initialModule?: 'engagements' | 'rehearsals';
+  initialMode?: 'list' | 'calendar';
+  initialDate?: string;
 }
 
-interface PsgcItem {
-  code: string;
-  name: string;
-}
-
-
-
-export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagementRehearsalViewProps) {
-  const [activeTab, setActiveTab] = useState<'engagements' | 'rehearsals'>('engagements');
-  const [engagementViewTab, setEngagementViewTab] = useState<'create-request' | 'approval-queues' | 'accepted-list'>('create-request');
+export function DirectorEngagementRehearsalView({
+  talentGroup,
+  onEventsChanged,
+  initialModule,
+  initialMode,
+  initialDate,
+}: DirectorEngagementRehearsalViewProps) {
+  const [activeTab, setActiveTab] = useState<'engagements' | 'rehearsals'>(initialModule ?? 'engagements');
+  const [engagementViewTab, setEngagementViewTab] = useState<'approval-queues' | 'accepted-list'>('accepted-list');
+  const [acceptedEngagementViewMode, setAcceptedEngagementViewMode] = useState<'list' | 'calendar'>(initialMode ?? 'list');
+  const [acceptedCalendarViewDate, setAcceptedCalendarViewDate] = useState(() => ({
+    year: new Date().getFullYear(),
+    month: new Date().getMonth(),
+  }));
+  const [acceptedCalendarMode, setAcceptedCalendarMode] = useState<'month' | 'week' | 'day'>('month');
+  const [selectedAcceptedDate, setSelectedAcceptedDate] = useState<string | null>(null);
   const [rehearsalViewTab, setRehearsalViewTab] = useState<'create-rehearsal' | 'upcoming'>('upcoming');
+  const [rehearsalListViewMode, setRehearsalListViewMode] = useState<'list' | 'calendar'>(initialMode ?? 'list');
+  const [rehearsalCalendarViewDate, setRehearsalCalendarViewDate] = useState(() => ({
+    year: new Date().getFullYear(),
+    month: new Date().getMonth(),
+  }));
+  const [rehearsalCalendarMode, setRehearsalCalendarMode] = useState<'month' | 'week' | 'day'>('month');
+  const [selectedRehearsalDate, setSelectedRehearsalDate] = useState<string | null>(null);
   const [showAttendanceDialog, setShowAttendanceDialog] = useState(false);
   const [attendanceReadOnly, setAttendanceReadOnly] = useState(false);
   const [showRejectDialog, setShowRejectDialog] = useState(false);
+  const [pastAcceptTarget, setPastAcceptTarget] = useState<any>(null);
+  const [acceptTarget, setAcceptTarget] = useState<any>(null);
   const [showEngagementDetailsDialog, setShowEngagementDetailsDialog] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<any>(null);
   const [selectedEngagementDetails, setSelectedEngagementDetails] = useState<any>(null);
+  const [previewAttachment, setPreviewAttachment] = useState<any>(null);
+  const [previewAttachmentUrl, setPreviewAttachmentUrl] = useState<string | null>(null);
+  const [isPreviewingAttachment, setIsPreviewingAttachment] = useState(false);
+  const [attachmentPreviewError, setAttachmentPreviewError] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
-  
-  const [rehearsals, setRehearsals] = useState<any[]>([]);
-  const [engagements, setEngagements] = useState<any[]>([]);
-  const [attendanceList, setAttendanceList] = useState<any[]>([]);
-  const [attendanceMarkedDates, setAttendanceMarkedDates] = useState<Set<string>>(new Set());
+  const [pendingExcuses, setPendingExcuses] = useState<any[]>([]);
+  const [showExcuseReviewDialog, setShowExcuseReviewDialog] = useState(false);
+  const [selectedExcuse, setSelectedExcuse] = useState<any>(null);
+  const [excuseDecision, setExcuseDecision] = useState<'approved' | 'rejected'>('approved');
+  const [excuseReviewNotes, setExcuseReviewNotes] = useState('');
+  const [isReviewingExcuse, setIsReviewingExcuse] = useState(false);
+  const [showExcuseDetailsDialog, setShowExcuseDetailsDialog] = useState(false);
+  const [selectedExcuseDetails, setSelectedExcuseDetails] = useState<any>(null);
 
-  const formatDateKey = (value: string | Date) => {
-    const d = typeof value === 'string' ? new Date(value) : value;
-    return d.toISOString().slice(0, 10);
-  };
-
-  const normalizeAttachments = (attachments: any): Array<{ id: string; name: string; size: number; url?: string; path?: string }> => {
-    if (!Array.isArray(attachments)) return [];
-    return attachments
-      .map((item: any, index: number) => {
-        if (typeof item === 'string') {
-          return {
-            id: `attachment-${index}`,
-            name: item,
-            size: 0,
-          };
-        }
-
-        if (item && typeof item === 'object') {
-          return {
-            id: String(item.id ?? `attachment-${index}`),
-            name: String(item.name ?? item.fileName ?? `Attachment ${index + 1}`),
-            size: Number(item.size ?? 0),
-            url: item.url,
-            path: item.path,
-          };
-        }
-
-        return null;
-      })
-      .filter(Boolean) as Array<{ id: string; name: string; size: number; url?: string; path?: string }>;
-  };
-
-  const loadAttendanceMembers = useCallback(async () => {
-    const memberRows = await api.get<any[]>('users').then(r => r.data || []);
-
-    setAttendanceList(memberRows.map((u: any) => ({
-      id: `u-${u.id}`,
-      userId: Number(u.id),
-      name: u.name,
-      memberType: 'Member',
-      status: 'pending',
-    })));
-  }, []);
-
-  const loadEngagementData = useCallback(async () => {
-    const [engagementRows, rehearsalRows, attendanceRows] = await Promise.all([
-      engagementService.getEngagements(),
-      engagementService.getRehearsals(),
-      trainingClient.getAttendance(),
-    ]);
-
-    const markedDates = new Set(
-      attendanceRows
-        .map((row: any) => String((row.sessionDate || row.session_date || '')).slice(0, 10))
-        .filter(Boolean),
-    );
-    setAttendanceMarkedDates(markedDates);
-
-    setEngagements(engagementRows.map((e: any) => {
-      const rawStatus = String(e.status ?? 'scheduled');
-
-      return {
-        id: String(e.id),
-        eventName: e.event_name ?? '',
-        date: new Date(e.date),
-        time: e.time ?? '',
-        venue: e.venue ?? '',
-        description: e.description ?? '',
-        eventType: e.type ?? 'performance',
-        organization: e.organization_name ?? e.requester_org ?? '',
-        contactPerson: e.contact_person ?? e.requester_name ?? '',
-        contactEmail: e.contact_email ?? '',
-        contactPhone: e.contact_phone ?? '',
-        status: rawStatus === 'pending_director_approval' ? 'pending' : rawStatus,
-        rawStatus,
-        requesterName: e.requester_name ?? '',
-        requesterOrg: e.requester_org ?? '',
-        createdBy: e.created_by ?? '',
-        attachments: normalizeAttachments(e.attachments),
-        attendanceMarked: markedDates.has(String(e.date).slice(0, 10)),
-      };
-    }));
-
-    setRehearsals(rehearsalRows.map((r: any) => ({
-      id: String(r.id),
-      title: r.event_name ?? '',
-      date: new Date(r.date),
-      time: r.time ?? '',
-      venue: r.venue ?? '',
-      description: r.description ?? '',
-      isRequired: r.is_required ?? true,
-      createdBy: r.created_by ?? '',
-      attendanceMarked: markedDates.has(String(r.date).slice(0, 10)),
-    })));
-  }, []);
-
-  useEffect(() => {
-    const loadAll = async () => {
-      try {
-        await Promise.all([loadEngagementData(), loadAttendanceMembers()]);
-      } catch {
-        toast.error('Failed to load engagements/rehearsals');
-      }
-    };
-    void loadAll();
-  }, [loadEngagementData, loadAttendanceMembers]);
-  
-  // Form state for creating rehearsal
   const [newRehearsal, setNewRehearsal] = useState({
     title: '',
     date: '',
@@ -160,304 +80,298 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
   });
   const [selectedRehearsalVenue, setSelectedRehearsalVenue] = useState('');
 
-  // Form state for creating engagement request
-  const [newEngagement, setNewEngagement] = useState({
-    eventName: '',
-    organization: '',
-    contactPerson: '',
-    contactEmail: '',
-    contactPhone: '',
-    date: '',
-    time: '',
-    venue: '',
-    attire: '',
-    description: '',
-    eventType: 'performance',
-    attachments: [] as File[]
-  });
-  const [selectedEngagementEventType, setSelectedEngagementEventType] = useState<'performance' | 'parade' | 'competition' | 'concert' | 'other'>('performance');
-  const [customEngagementEventType, setCustomEngagementEventType] = useState('');
-  const [engagementVenueAddress, setEngagementVenueAddress] = useState({
-    region: '',
-    province: '',
-    city: '',
-    barangay: '',
-    street: '',
-  });
-  const [regionOptions, setRegionOptions] = useState<PsgcItem[]>([]);
-  const [provinceOptions, setProvinceOptions] = useState<PsgcItem[]>([]);
-  const [cityOptions, setCityOptions] = useState<PsgcItem[]>([]);
-  const [barangayOptions, setBarangayOptions] = useState<PsgcItem[]>([]);
-  const [isLoadingVenueOptions, setIsLoadingVenueOptions] = useState(false);
-
-  const [engagementErrors, setEngagementErrors] = useState<Record<string, string>>({});
-  const [engagementTouched, setEngagementTouched] = useState<Record<string, boolean>>({});
-  const [engagementFormSummary, setEngagementFormSummary] = useState('');
-
   const getTodayDateValue = () => {
     const now = new Date();
     const offset = now.getTimezoneOffset() * 60000;
     return new Date(now.getTime() - offset).toISOString().slice(0, 10);
   };
-
-  const validateEngagementForm = () => {
-    const errors: Record<string, string> = {};
-    const requiredFields: Array<keyof typeof newEngagement> = [
-      'eventName', 'eventType', 'organization', 'description', 'date', 'time', 'venue',
-    ];
-
-    requiredFields.forEach((field) => {
-      if (!String(newEngagement[field] || '').trim()) {
-        errors[field] = 'This field is required';
+  
+  const [rehearsals, setRehearsals] = useState<any[]>([]);
+  const [engagements, setEngagements] = useState<any[]>([]);
+  const [attendanceList, setAttendanceList] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const normalizeTalentGroup = (value: unknown) =>
+    String(value ?? '').trim().toLowerCase().replace(/[\s_]+/g, '-');
+  const getEventAttendanceScholars = (event: any) => {
+    const rawGroups = event?.talentGroups;
+    let groupValues: unknown[] = Array.isArray(rawGroups) ? rawGroups : [];
+    if (typeof rawGroups === 'string') {
+      try {
+        const parsed = JSON.parse(rawGroups);
+        groupValues = Array.isArray(parsed) ? parsed : rawGroups.split(',');
+      } catch {
+        groupValues = rawGroups.split(',');
       }
+    }
+    const eventGroups = groupValues.map(normalizeTalentGroup).filter(Boolean);
+    if (eventGroups.length === 0 && normalizeTalentGroup(talentGroup)) {
+      eventGroups.push(normalizeTalentGroup(talentGroup));
+    }
+
+    const rawEventDate = event?.occurrenceDate ?? event?.date;
+    const eventDateKey = rawEventDate instanceof Date
+      ? `${rawEventDate.getFullYear()}-${String(rawEventDate.getMonth() + 1).padStart(2, '0')}-${String(rawEventDate.getDate()).padStart(2, '0')}`
+      : String(rawEventDate ?? '').slice(0, 10);
+
+    return attendanceList.filter((scholar) => {
+      const officialDateKey = String(scholar.becameScholarAt ?? '').slice(0, 10);
+      return eventGroups.includes(normalizeTalentGroup(scholar.talentGroup))
+        && Boolean(officialDateKey)
+        && eventDateKey >= officialDateKey
+        && (attendanceReadOnly || (scholar.memberStatus === 'active' && scholar.isActive));
     });
+  };
+  const currentEventAttendanceScholars = getEventAttendanceScholars(selectedEvent);
+  const [attendanceLastSavedAt, setAttendanceLastSavedAt] = useState<string | null>(null);
+  const [attendanceSavingIds, setAttendanceSavingIds] = useState<string[]>([]);
+  const [attendanceSearch, setAttendanceSearch] = useState('');
+  const attendanceChangedRef = useRef(false);
+  const filteredAttendanceScholars = currentEventAttendanceScholars.filter((scholar: any) =>
+    String(scholar.name ?? '').toLowerCase().includes(attendanceSearch.trim().toLowerCase()),
+  );
 
-    if (newEngagement.description.trim() && newEngagement.description.trim().length < 10) {
-      errors.description = 'Description must be at least 10 characters';
+  const formatDateKey = (value: string | Date) => {
+    if (typeof value === 'string') {
+      if (/^\d{4}-\d{2}-\d{2}/.test(value)) return value.slice(0, 10);
+      const parsed = new Date(value);
+      if (Number.isNaN(parsed.getTime())) return '';
+      return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
     }
 
-    if (newEngagement.contactEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEngagement.contactEmail.trim())) {
-      errors.contactEmail = 'Enter a valid email address';
-    }
+    return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+  };
 
-    if (newEngagement.contactPhone.trim()) {
-      const normalized = newEngagement.contactPhone.replace(/[\s-]/g, '');
-      if (!/^(?:\+63|0)?9\d{9}$/.test(normalized)) {
-        errors.contactPhone = 'Use valid PH mobile format (e.g. 09171234567 or +639171234567)';
-      }
-    }
+  // Plain dates pass through; timestamps are converted to the local calendar day.
+  const toDateKey = (value: unknown) => {
+    const text = String(value ?? '');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+    const parsed = new Date(text);
+    return Number.isNaN(parsed.getTime()) ? '' : formatDateKey(parsed);
+  };
 
-    const addressComplete = Boolean(
-      engagementVenueAddress.region &&
-      (provinceOptions.length === 0 || engagementVenueAddress.province) &&
-      engagementVenueAddress.city &&
-      engagementVenueAddress.barangay &&
-      engagementVenueAddress.street.trim(),
-    );
+  const formatDateTimeLabel = (value?: string | null) => {
+    if (!value) return 'Not yet marked';
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return 'Not yet marked';
+    return parsed.toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    });
+  };
 
-    if (!addressComplete) {
-      errors.venue = 'Complete venue address: region, province, city, barangay, and street';
-    }
-
-    if (newEngagement.date) {
-      const today = new Date();
-      const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-      const selectedDate = new Date(`${newEngagement.date}T00:00:00`);
-
-      if (selectedDate < todayStart) {
-        errors.date = 'Date cannot be in the past';
-      }
-
-      if (!errors.date && newEngagement.time && selectedDate.getTime() === todayStart.getTime()) {
-        const selectedDateTime = new Date(`${newEngagement.date}T${newEngagement.time}`);
-        if (selectedDateTime <= today) {
-          errors.time = 'Time must be later than current time for today';
+  const normalizeAttachments = (attachments: any, engagementId: number | string): Array<{
+    id: string;
+    name: string;
+    size: number;
+    type: string;
+    engagementId: number | string;
+    attachmentIndex: number;
+  }> => {
+    if (!Array.isArray(attachments)) return [];
+    return attachments
+      .filter((item: any) => item?.available !== false)
+      .map((item: any, index: number) => {
+        if (typeof item === 'string') {
+          return {
+            id: `attachment-${index}`,
+            name: item,
+            size: 0,
+            type: '',
+            engagementId,
+            attachmentIndex: index,
+          };
         }
-      }
-    }
 
-    setEngagementErrors(errors);
-    setEngagementFormSummary(Object.keys(errors).length > 0 ? 'Please fix the highlighted fields before submitting.' : '');
-    return Object.keys(errors).length === 0;
+        if (item && typeof item === 'object') {
+          return {
+            id: String(item.id ?? `attachment-${index}`),
+            name: String(item.name ?? item.fileName ?? `Attachment ${index + 1}`),
+            size: Number(item.size ?? 0),
+            type: String(item.type ?? ''),
+            engagementId,
+            attachmentIndex: Number(item.attachment_index ?? index),
+          };
+        }
+
+        return null;
+      })
+      .filter(Boolean) as Array<{
+        id: string;
+        name: string;
+        size: number;
+        type: string;
+        engagementId: number | string;
+        attachmentIndex: number;
+      }>;
   };
 
-  const handleEngagementFieldBlur = (field: string) => {
-    setEngagementTouched((prev) => ({ ...prev, [field]: true }));
-  };
+  useEffect(() => {
+    return () => {
+      if (previewAttachmentUrl) URL.revokeObjectURL(previewAttachmentUrl);
+    };
+  }, [previewAttachmentUrl]);
 
-  const fetchLocationItems = useCallback(async (endpoint: string, params?: Record<string, string>) => {
-    const response = await api.get<{ data?: any[] }>(endpoint, { params });
-    const rows = response.data?.data ?? [];
-    if (!Array.isArray(rows)) return [] as PsgcItem[];
+  const loadAttendanceMembers = useCallback(async () => {
+    const memberRows = await api.get<any[]>('users').then(r => r.data || []);
 
-    return rows
-      .map((row: any) => ({
-        code: String(row.code ?? ''),
-        name: String(row.name ?? ''),
-      }))
-      .filter((row: PsgcItem) => row.code && row.name)
-      .sort((a: PsgcItem, b: PsgcItem) => a.name.localeCompare(b.name));
+    const scholarRows = memberRows.filter((u: any) => String(u?.role || '').toLowerCase() === 'scholar');
+
+    setAttendanceList(scholarRows.map((u: any) => ({
+      id: `u-${u.id}`,
+      userId: Number(u.id),
+      name: u.name,
+      talentGroup: String(u.talent_group ?? u.talentGroup ?? ''),
+      memberStatus: String(u.member_status || 'active').toLowerCase(),
+      isActive: u.is_active !== false,
+      becameScholarAt: u.became_scholar_at ?? u.trainee?.became_scholar_at ?? null,
+      memberType: 'Scholar',
+      status: 'pending',
+    })));
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
+  const loadEngagementData = useCallback(async () => {
+    const [engagementRows, rehearsalRows, pendingExcuseRows] = await Promise.all([
+      engagementService.getEngagements(),
+      engagementService.getRehearsals(),
+      engagementService.getPendingExcuses().catch(() => []),
+    ]);
+    setEngagements(engagementRows.map((e: any) => {
+      const rawStatus = String(e.status ?? 'scheduled');
+      const occurrenceDate = toDateKey(e.occurrence_date ?? e.date);
 
-    const loadRegions = async () => {
-      try {
-        setIsLoadingVenueOptions(true);
-        const rows = await fetchLocationItems('/locations/regions');
-        if (!cancelled) {
-          setRegionOptions(rows);
-        }
-      } catch {
-        if (!cancelled) {
-          toast.error('Failed to load regions for venue');
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoadingVenueOptions(false);
-        }
-      }
-    };
+      return {
+        id: String(e.id),
+        occurrenceDate,
+        eventName: e.event_name ?? '',
+        talentGroups: e.talent_groups ?? e.talentGroups ?? [],
+        date: new Date(e.date),
+        time: e.time ?? '',
+        endTime: e.end_time ?? '',
+        venue: e.venue ?? '',
+        description: e.description ?? '',
+        eventType: e.type ?? 'performance',
+        organization: e.organization_name ?? e.requester_org ?? '',
+        contactPerson: e.contact_person ?? e.requester_name ?? '',
+        contactEmail: e.contact_email ?? '',
+        contactPhone: e.contact_phone ?? '',
+        status: rawStatus === 'pending_director_approval' ? 'pending' : rawStatus,
+        rawStatus,
+        requesterName: e.contact_person ?? '',
+        requesterOrg: e.organization_name ?? '',
+        createdBy: e.created_by ?? '',
+        attachments: normalizeAttachments(e.attachments, e.id),
+        attendanceMarked: false,
+      };
+    }));
 
-    void loadRegions();
+    setRehearsals(rehearsalRows.map((r: any) => {
+      const rawStatus = String(r.status ?? 'scheduled');
+      const occurrenceDate = toDateKey(r.occurrence_date ?? r.date);
+      return {
+        id: String(r.id),
+        occurrenceDate,
+        title: r.event_name ?? '',
+        talentGroups: r.talent_groups ?? r.talentGroups ?? [],
+        date: new Date(r.date),
+        time: r.time ?? '',
+        endTime: r.end_time ?? '',
+        venue: r.venue ?? '',
+        description: r.description ?? '',
+        createdBy: r.created_by ?? '',
+        status: rawStatus,
+        attendanceMarked: false,
+      };
+    }));
 
-    return () => {
-      cancelled = true;
-    };
-  }, [fetchLocationItems]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadProvinceOrRegionCities = async () => {
-      if (!engagementVenueAddress.region) {
-        setProvinceOptions([]);
-        setCityOptions([]);
-        setBarangayOptions([]);
-        return;
-      }
-
-      try {
-        setIsLoadingVenueOptions(true);
-        const selectedRegion = regionOptions.find((item) => item.name === engagementVenueAddress.region);
-        if (!selectedRegion) return;
-
-        const provinces = await fetchLocationItems('/locations/provinces', {
-          region_code: selectedRegion.code,
-        });
-        if (cancelled) return;
-
-        setProvinceOptions(provinces);
-        setCityOptions([]);
-        setBarangayOptions([]);
-
-        if (provinces.length === 0) {
-          const regionCities = await fetchLocationItems('/locations/cities', {
-            region_code: selectedRegion.code,
-          });
-          if (!cancelled) {
-            setCityOptions(regionCities);
+    setPendingExcuses((pendingExcuseRows || []).map((x: any) => ({
+      id: String(x.id),
+      reason: x.reason ?? '',
+      status: x.status ?? 'pending',
+      submittedAt: x.submitted_at ? new Date(x.submitted_at) : null,
+      reviewNotes: x.review_notes ?? '',
+      studentName: x.user?.name ?? 'Unknown scholar',
+      engagementName: x.engagement?.event_name ?? 'Session',
+      sessionDate: x.session_date ? new Date(`${String(x.session_date).slice(0, 10)}T00:00:00`) : null,
+      attachment: x.attachment_path
+        ? {
+            excuseId: Number(x.id),
+            name: x.attachment_name || 'attachment',
+            type: x.attachment_mime || '',
+            path: x.attachment_path,
+            size: Number(x.attachment_size || 0),
           }
-        }
-      } catch {
-        if (!cancelled) {
-          toast.error('Failed to load provinces/cities');
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoadingVenueOptions(false);
-        }
-      }
-    };
+        : null,
+    })));
+  }, []);
 
-    void loadProvinceOrRegionCities();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [engagementVenueAddress.region, fetchLocationItems, regionOptions]);
+  const notifyParentEventsChanged = async () => {
+    try {
+      await onEventsChanged?.();
+    } catch (error) {
+      console.error('Failed to refresh dashboard events after an event update.', error);
+      toast.error('The event was saved, but the dashboard could not refresh. Please reload the page.');
+    }
+  };
 
   useEffect(() => {
-    let cancelled = false;
-
-    const loadCities = async () => {
-      if (!engagementVenueAddress.region || !engagementVenueAddress.province) {
-        if (provinceOptions.length > 0) {
-          setCityOptions([]);
-        }
-        setBarangayOptions([]);
-        return;
-      }
-
+    const loadAll = async () => {
+      setIsLoading(true);
       try {
-        setIsLoadingVenueOptions(true);
-        const selectedProvince = provinceOptions.find((item) => item.name === engagementVenueAddress.province);
-        if (!selectedProvince) return;
-
-        const cities = await fetchLocationItems('/locations/cities', {
-          province_code: selectedProvince.code,
-        });
-        if (!cancelled) {
-          setCityOptions(cities);
-          setBarangayOptions([]);
-        }
+        await loadEngagementData();
       } catch {
-        if (!cancelled) {
-          toast.error('Failed to load cities/municipalities');
-        }
+        toast.error('Failed to load engagements/rehearsals');
       } finally {
-        if (!cancelled) {
-          setIsLoadingVenueOptions(false);
-        }
+        setIsLoading(false);
       }
     };
-
-    void loadCities();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [engagementVenueAddress.region, engagementVenueAddress.province, fetchLocationItems, provinceOptions]);
+    void loadAll();
+  }, [loadEngagementData]);
 
   useEffect(() => {
-    let cancelled = false;
-
-    const loadBarangays = async () => {
-      if (!engagementVenueAddress.city) {
-        setBarangayOptions([]);
-        return;
+    if (initialModule) {
+      setActiveTab(initialModule);
+      if (initialModule === 'engagements') {
+        setEngagementViewTab('accepted-list');
       }
-
-      try {
-        setIsLoadingVenueOptions(true);
-        const selectedCity = cityOptions.find((item) => item.name === engagementVenueAddress.city);
-        if (!selectedCity) return;
-
-        const barangays = await fetchLocationItems('/locations/barangays', {
-          city_code: selectedCity.code,
-        });
-        if (!cancelled) {
-          setBarangayOptions(barangays);
-        }
-      } catch {
-        if (!cancelled) {
-          toast.error('Failed to load barangays');
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoadingVenueOptions(false);
-        }
+      if (initialModule === 'rehearsals') {
+        setRehearsalViewTab('upcoming');
       }
-    };
-
-    void loadBarangays();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [engagementVenueAddress.city, fetchLocationItems, cityOptions]);
+    }
+  }, [initialModule]);
 
   useEffect(() => {
-    const venueParts = [
-      engagementVenueAddress.street.trim(),
-      engagementVenueAddress.barangay,
-      engagementVenueAddress.city,
-      engagementVenueAddress.province,
-      engagementVenueAddress.region,
-    ].filter(Boolean);
+    if (initialMode) {
+      setAcceptedEngagementViewMode(initialMode);
+      setRehearsalListViewMode(initialMode);
+    }
+  }, [initialMode]);
 
-    const composedVenue = venueParts.join(', ');
-    setNewEngagement((prev) => (
-      prev.venue === composedVenue ? prev : { ...prev, venue: composedVenue }
-    ));
-  }, [engagementVenueAddress]);
+  useEffect(() => {
+    if (!initialDate || !/^\d{4}-\d{2}-\d{2}$/.test(initialDate)) {
+      return;
+    }
 
+    setSelectedAcceptedDate(initialDate);
+    setSelectedRehearsalDate(initialDate);
+    const selectedDate = new Date(`${initialDate}T00:00:00`);
+    if (!Number.isNaN(selectedDate.getTime())) {
+      const year = selectedDate.getFullYear();
+      const month = selectedDate.getMonth();
+      setAcceptedCalendarViewDate({ year, month });
+      setRehearsalCalendarViewDate({ year, month });
+    }
+  }, [initialDate]);
+  
   const adminForDirectorApproval = engagements.filter((e: any) => e.rawStatus === 'pending_director_approval');
-  const acceptedEngagements = engagements.filter(e => e.status === 'scheduled');
-  const directorForAdminApproval = engagements.filter((e: any) => e.rawStatus === 'pending_admin_approval');
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const acceptedEngagements = engagements.filter(e => e.status === 'scheduled' || e.status === 'completed');
+  const todayStart = useMemo(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  }, []);
   const upcomingAcceptedEngagements = acceptedEngagements
     .filter(e => e.date >= todayStart)
     .sort((a, b) => a.date.getTime() - b.date.getTime());
@@ -473,20 +387,18 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
     .sort((a, b) => b.date.getTime() - a.date.getTime());
   const sortedRehearsals = [...upcomingRehearsals, ...pastRehearsals];
 
-  // Rehearsal handlers
   const handleCreateRehearsal = async () => {
     if (!newRehearsal.title || !newRehearsal.date || !newRehearsal.time || !newRehearsal.venue) {
       toast.error('Please fill in all required fields');
       return;
     }
 
-    // Check for schedule conflicts (Process 6.1.3)
     const proposedDateTime = new Date(`${newRehearsal.date}T${newRehearsal.time}`);
     const hasConflict = [...rehearsals, ...acceptedEngagements].some(event => {
       const eventDate = event.date;
       const eventTime = 'time' in event ? event.time : '';
       const eventDateTime = new Date(`${eventDate.toISOString().split('T')[0]}T${eventTime}`);
-      return Math.abs(eventDateTime.getTime() - proposedDateTime.getTime()) < 3600000; // Within 1 hour
+      return Math.abs(eventDateTime.getTime() - proposedDateTime.getTime()) < 3600000;
     });
 
     if (hasConflict) {
@@ -504,9 +416,7 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
         venue: newRehearsal.venue,
         description: newRehearsal.description,
         type: 'rehearsal',
-        is_required: true,
         status: 'scheduled',
-        talent_groups: [talentGroup],
       });
       await loadEngagementData();
       setRehearsalViewTab('upcoming');
@@ -524,206 +434,350 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
     }
   };
 
-  // Engagement handlers
-  const handleCreateEngagementRequest = async () => {
-    setEngagementTouched({
-      eventName: true,
-      eventType: true,
-      description: true,
-      organization: true,
-      date: true,
-      time: true,
-      venue: true,
-      contactEmail: true,
-      contactPhone: true,
+  const acceptedEventsByDate = useMemo(() => {
+    const map = new Map<string, any[]>();
+    sortedAcceptedEngagements.forEach((engagement) => {
+      const key = formatDateKey(engagement.date);
+      const existing = map.get(key) || [];
+      existing.push(engagement);
+      map.set(key, existing);
     });
+    return map;
+  }, [sortedAcceptedEngagements]);
 
-    if (!validateEngagementForm()) {
-      toast.warning('Please complete required fields and fix invalid inputs.');
+  const defaultSelectedAcceptedDate = useMemo(() => {
+    if (sortedAcceptedEngagements.length === 0) return null;
+    const upcoming = sortedAcceptedEngagements.find((engagement) => engagement.date >= todayStart);
+    const fallback = upcoming || sortedAcceptedEngagements[0];
+    return formatDateKey(fallback.date);
+  }, [sortedAcceptedEngagements, todayStart]);
+
+  const resolvedSelectedAcceptedDate = selectedAcceptedDate || defaultSelectedAcceptedDate;
+  const selectedAcceptedDateEvents = resolvedSelectedAcceptedDate
+    ? acceptedEventsByDate.get(resolvedSelectedAcceptedDate) || []
+    : [];
+
+  const rehearsalEventsByDate = useMemo(() => {
+    const map = new Map<string, any[]>();
+    sortedRehearsals.forEach((rehearsal) => {
+      const key = formatDateKey(rehearsal.date);
+      const existing = map.get(key) || [];
+      existing.push(rehearsal);
+      map.set(key, existing);
+    });
+    return map;
+  }, [sortedRehearsals]);
+
+  const defaultSelectedRehearsalDate = useMemo(() => {
+    if (sortedRehearsals.length === 0) return null;
+    const upcoming = sortedRehearsals.find((rehearsal) => rehearsal.date >= todayStart);
+    const fallback = upcoming || sortedRehearsals[0];
+    return formatDateKey(fallback.date);
+  }, [sortedRehearsals, todayStart]);
+
+  const resolvedSelectedRehearsalDate = selectedRehearsalDate || defaultSelectedRehearsalDate;
+  const selectedRehearsalDateEvents = resolvedSelectedRehearsalDate
+    ? rehearsalEventsByDate.get(resolvedSelectedRehearsalDate) || []
+    : [];
+
+  const visibleCalendarDates = useMemo(() => {
+    const anchor = resolvedSelectedRehearsalDate
+      ? new Date(`${resolvedSelectedRehearsalDate}T12:00:00`)
+      : new Date();
+    if (rehearsalCalendarMode === 'day') return [formatDateKey(anchor)];
+    if (rehearsalCalendarMode === 'week') {
+      const mondayOffset = (anchor.getDay() + 6) % 7;
+      anchor.setDate(anchor.getDate() - mondayOffset);
+      return Array.from({ length: 7 }, (_, index) => {
+        const day = new Date(anchor);
+        day.setDate(anchor.getDate() + index);
+        return formatDateKey(day);
+      });
+    }
+    return [];
+  }, [formatDateKey, rehearsalCalendarMode, resolvedSelectedRehearsalDate]);
+
+  const acceptedVisibleCalendarDates = useMemo(() => {
+    const anchor = resolvedSelectedAcceptedDate
+      ? new Date(`${resolvedSelectedAcceptedDate}T12:00:00`)
+      : new Date();
+    if (acceptedCalendarMode === 'day') return [formatDateKey(anchor)];
+    if (acceptedCalendarMode === 'week') {
+      const mondayOffset = (anchor.getDay() + 6) % 7;
+      anchor.setDate(anchor.getDate() - mondayOffset);
+      return Array.from({ length: 7 }, (_, index) => {
+        const day = new Date(anchor);
+        day.setDate(anchor.getDate() + index);
+        return formatDateKey(day);
+      });
+    }
+    return [];
+  }, [acceptedCalendarMode, formatDateKey, resolvedSelectedAcceptedDate]);
+
+  const moveAcceptedCalendar = (direction: number) => {
+    const anchor = resolvedSelectedAcceptedDate
+      ? new Date(`${resolvedSelectedAcceptedDate}T12:00:00`)
+      : new Date();
+    if (acceptedCalendarMode === 'month') {
+      const next = new Date(anchor.getFullYear(), anchor.getMonth() + direction, 1);
+      const dateKey = formatDateKey(next);
+      setAcceptedCalendarViewDate({ year: next.getFullYear(), month: next.getMonth() });
+      setSelectedAcceptedDate(dateKey);
       return;
     }
 
-    // Check for schedule conflicts (warning only for engagements - Process 8.7.6)
-    const proposedDateTime = new Date(`${newEngagement.date}T${newEngagement.time}`);
-    const hasConflict = [...rehearsals, ...acceptedEngagements].some(event => {
-      const eventDate = event.date;
-      const eventTime = 'time' in event ? event.time : '';
-      const eventDateTime = new Date(`${eventDate.toISOString().split('T')[0]}T${eventTime}`);
-      return Math.abs(eventDateTime.getTime() - proposedDateTime.getTime()) < 3600000;
-    });
+    anchor.setDate(anchor.getDate() + direction * (acceptedCalendarMode === 'week' ? 7 : 1));
+    const dateKey = formatDateKey(anchor);
+    setAcceptedCalendarViewDate({ year: anchor.getFullYear(), month: anchor.getMonth() });
+    setSelectedAcceptedDate(dateKey);
+  };
 
-    if (hasConflict) {
-      toast.warning('Schedule conflict detected', {
-        description: 'Note: There is an existing event at this time. You can still submit - admin will review.',
+  const handleAcceptedCalendarDateSelect = (dateKey: string) => {
+    setSelectedAcceptedDate(dateKey);
+    setAcceptedCalendarViewDate({
+      year: Number(dateKey.slice(0, 4)),
+      month: Number(dateKey.slice(5, 7)) - 1,
+    });
+  };
+
+  const moveRehearsalCalendar = (direction: number) => {
+    const anchor = resolvedSelectedRehearsalDate
+      ? new Date(`${resolvedSelectedRehearsalDate}T12:00:00`)
+      : new Date();
+    if (rehearsalCalendarMode === 'month') {
+      const next = new Date(anchor.getFullYear(), anchor.getMonth() + direction, 1);
+      const dateKey = formatDateKey(next);
+      setRehearsalCalendarViewDate({ year: next.getFullYear(), month: next.getMonth() });
+      setSelectedRehearsalDate(dateKey);
+      return;
+    }
+
+    anchor.setDate(anchor.getDate() + direction * (rehearsalCalendarMode === 'week' ? 7 : 1));
+    const dateKey = formatDateKey(anchor);
+    setRehearsalCalendarViewDate({ year: anchor.getFullYear(), month: anchor.getMonth() });
+    setSelectedRehearsalDate(dateKey);
+  };
+
+  const handleCalendarDateSelect = (dateKey: string) => {
+    setSelectedRehearsalDate(dateKey);
+    setRehearsalCalendarViewDate({
+      year: Number(dateKey.slice(0, 4)),
+      month: Number(dateKey.slice(5, 7)) - 1,
+    });
+  };
+
+  useEffect(() => {
+    if (!defaultSelectedAcceptedDate) {
+      if (selectedAcceptedDate !== null) {
+        setSelectedAcceptedDate(null);
+      }
+      return;
+    }
+
+    if (!selectedAcceptedDate || !acceptedEventsByDate.has(selectedAcceptedDate)) {
+      setSelectedAcceptedDate(defaultSelectedAcceptedDate);
+      const selectedDate = new Date(`${defaultSelectedAcceptedDate}T00:00:00`);
+      setAcceptedCalendarViewDate({
+        year: selectedDate.getFullYear(),
+        month: selectedDate.getMonth(),
       });
+    }
+  }, [acceptedEventsByDate, defaultSelectedAcceptedDate, selectedAcceptedDate]);
+
+  useEffect(() => {
+    if (!defaultSelectedRehearsalDate) {
+      if (selectedRehearsalDate !== null) {
+        setSelectedRehearsalDate(null);
+      }
+      return;
+    }
+
+    if (!selectedRehearsalDate || !rehearsalEventsByDate.has(selectedRehearsalDate)) {
+      setSelectedRehearsalDate(defaultSelectedRehearsalDate);
+      const selectedDate = new Date(`${defaultSelectedRehearsalDate}T00:00:00`);
+      setRehearsalCalendarViewDate({
+        year: selectedDate.getFullYear(),
+        month: selectedDate.getMonth(),
+      });
+    }
+  }, [defaultSelectedRehearsalDate, rehearsalEventsByDate, selectedRehearsalDate]);
+
+  // Engagement handlers
+  const isPastEngagementDate = (eventDate: Date) => {
+    const eventDay = new Date(eventDate.getFullYear(), eventDate.getMonth(), eventDate.getDate());
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return eventDay < today;
+  };
+
+  const handleAcceptEngagement = async (id: string, eventDate: Date) => {
+    if (isPastEngagementDate(eventDate)) {
+      toast.error('Cannot accept engagement because the event date has already passed.');
+      return;
     }
 
     try {
-      const normalizedEventType = ['performance', 'workshop', 'competition', 'parade'].includes(selectedEngagementEventType)
-        ? selectedEngagementEventType
-        : 'performance';
-      const composedDescription = [
-        newEngagement.description.trim(),
-        newEngagement.attire.trim() ? `Attire: ${newEngagement.attire.trim()}` : '',
-        selectedEngagementEventType === 'other' && customEngagementEventType.trim()
-          ? `Event Type: ${customEngagementEventType.trim()}`
-          : '',
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-      await engagementService.createEngagement({
-        event_name: newEngagement.eventName,
-        date: newEngagement.date,
-        time: newEngagement.time,
-        venue: newEngagement.venue,
-        venue_region: engagementVenueAddress.region,
-        venue_province: engagementVenueAddress.province || null,
-        venue_city: engagementVenueAddress.city,
-        venue_barangay: engagementVenueAddress.barangay,
-        venue_street: engagementVenueAddress.street,
-        description: composedDescription,
-        organization_name: newEngagement.organization,
-        contact_person: newEngagement.contactPerson,
-        contact_email: newEngagement.contactEmail,
-        contact_phone: newEngagement.contactPhone,
-        attachments: newEngagement.attachments.map((file) => ({
-          name: file.name,
-          size: file.size,
-          type: file.type,
-        })),
-        type: normalizedEventType as any,
-        status: 'pending_admin_approval',
-        is_required: false,
-        talent_groups: [talentGroup],
-      });
+      const targetEngagement = adminForDirectorApproval.find((event) => event.id === id);
+      const parseMinutes = (timeValue: string | undefined) => {
+        const parts = String(timeValue || '').split(':');
+        if (parts.length < 2) return null;
+        const hours = Number(parts[0]);
+        const minutes = Number(parts[1]);
+        if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
+        return (hours * 60) + minutes;
+      };
+      if (targetEngagement) {
+        const targetDateKey = targetEngagement.occurrenceDate || formatDateKey(targetEngagement.date);
+        const targetStart = parseMinutes(targetEngagement.time);
+        const targetEnd = (() => {
+          if (targetStart == null) return null;
+          const explicitEnd = parseMinutes(targetEngagement.endTime);
+          return explicitEnd != null && explicitEnd > targetStart ? explicitEnd : targetStart + 60;
+        })();
+        if (targetStart != null && targetEnd != null) {
+          const hasConflict = [...acceptedEngagements, ...rehearsals]
+            .filter((event: any) => String(event.status || 'scheduled') !== 'cancelled')
+            .some((event: any) => {
+              const eventDateKey = event.occurrenceDate || formatDateKey(event.date);
+              if (eventDateKey !== targetDateKey) return false;
+              const eventStart = parseMinutes(event.time);
+              if (eventStart == null) return false;
+              const explicitEnd = parseMinutes(event.endTime);
+              const eventEnd = explicitEnd != null && explicitEnd > eventStart ? explicitEnd : eventStart + 60;
+              return targetStart < eventEnd && eventStart < targetEnd;
+            });
+          if (hasConflict) {
+            toast.error('Schedule conflict detected', {
+              description: 'Another engagement/rehearsal already uses this date and time. Please review the schedule before accepting.',
+            });
+            return;
+          }
+        }
+      }
+      await engagementService.updateEngagement(id, { status: 'scheduled' });
       await loadEngagementData();
-      setNewEngagement({
-        eventName: '',
-        organization: '',
-        contactPerson: '',
-        contactEmail: '',
-        contactPhone: '',
-        date: '',
-        time: '',
-        venue: '',
-        attire: '',
-        description: '',
-        eventType: 'performance',
-        attachments: []
-      });
-      setSelectedEngagementEventType('performance');
-      setCustomEngagementEventType('');
-      setEngagementVenueAddress({
-        region: '',
-        province: '',
-        city: '',
-        barangay: '',
-        street: '',
-      });
-      setEngagementErrors({});
-      setEngagementTouched({});
-      setEngagementFormSummary('');
-      toast.success('Engagement request submitted');
-    } catch {
-      toast.error('Failed to submit engagement request');
+      await notifyParentEventsChanged();
+      toast.success('Engagement accepted');
+    } catch (error: any) {
+      const message = String(error?.response?.data?.message || '').trim();
+      toast.error(message || 'Failed to accept engagement');
     }
   };
 
-  const handleAcceptEngagement = async (id: string) => {
+  const handleMarkEngagementCompleted = async (id: string) => {
     try {
-      await engagementService.updateEngagement(id, { status: 'scheduled' });
+      await engagementService.updateEngagement(id, { status: 'completed' });
       await loadEngagementData();
-      toast.success('Engagement accepted');
-    } catch {
-      toast.error('Failed to accept engagement');
+      await notifyParentEventsChanged();
+      toast.success('Engagement marked as completed');
+    } catch (error: any) {
+      const message = String(error?.response?.data?.message || '').trim();
+      toast.error(message || 'Failed to mark engagement as completed');
     }
   };
 
   const handleRejectEngagement = async (id: string) => {
-    if (!rejectReason.trim()) {
-      toast.error('Please provide a rejection reason');
+    if (rejectReason.trim().length < 5) {
+      toast.error('Please provide a rejection reason of at least 5 characters');
       return;
     }
 
     try {
-      await engagementService.updateEngagement(id, { status: 'rejected' });
+      await engagementService.updateEngagement(id, {
+        status: 'rejected',
+        rejection_reason: rejectReason.trim(),
+      });
       await loadEngagementData();
+      await notifyParentEventsChanged();
       setShowRejectDialog(false);
       setRejectReason('');
       setSelectedEvent(null);
       toast.success('Engagement rejected');
-    } catch {
-      toast.error('Failed to reject engagement');
+    } catch (error: any) {
+      const message = String(error?.response?.data?.message || '').trim();
+      toast.error(message || 'Failed to reject engagement');
     }
   };
 
-  const handleDeleteRehearsal = async (id: string) => {
-    try {
-      await engagementService.deleteEngagement(id);
-      await loadEngagementData();
-      toast.success('Rehearsal deleted');
-    } catch {
-      toast.error('Failed to delete rehearsal');
-    }
+  const handleOpenExcuseReview = (excuse: any, decision: 'approved' | 'rejected') => {
+    setSelectedExcuse(excuse);
+    setExcuseDecision(decision);
+    setExcuseReviewNotes('');
+    setShowExcuseReviewDialog(true);
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    const validFiles = files.filter(file => {
-      const isValidType = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'image/jpeg', 'image/png'].includes(file.type);
-      const isValidSize = file.size <= 5 * 1024 * 1024; // 5MB
-      
-      if (!isValidType) {
-        toast.error(`${file.name} is not a valid file type`);
-        return false;
-      }
-      if (!isValidSize) {
-        toast.error(`${file.name} exceeds 5MB limit`);
-        return false;
-      }
-      return true;
-    });
-
-    setNewEngagement({ ...newEngagement, attachments: [...newEngagement.attachments, ...validFiles] });
-  };
-
-  const handleRemoveFile = (index: number) => {
-    setNewEngagement({
-      ...newEngagement,
-      attachments: newEngagement.attachments.filter((_, i) => i !== index)
-    });
-  };
-
-  // Attendance handlers (Process 7.0)
-  const handleOpenAttendance = async (event: any) => {
-    const eventDate = new Date(event.date);
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const tomorrowStart = new Date(todayStart.getTime() + 86400000);
-
-    // Block if event hasn't started yet (future event)
-    if (eventDate >= tomorrowStart) {
-      toast.error('Attendance cannot be marked yet — the event has not happened.');
+  const handleReviewExcuse = async () => {
+    if (!selectedExcuse) return;
+    if (excuseDecision === 'rejected' && excuseReviewNotes.trim().length < 5) {
+      toast.error('Please provide a clear reason when rejecting an excuse.');
       return;
     }
 
     try {
-      setSelectedEvent(event);
-      // Past event = read-only view; today's event = editable
-      setAttendanceReadOnly(eventDate < todayStart);
-      const dateKey = formatDateKey(event.date);
-      const rows = await trainingClient.getAttendance({ date_from: dateKey, date_to: dateKey });
-      const byUserId: Record<string, 'present' | 'absent' | 'excused'> = {};
-      rows.forEach((row: any) => {
-        const userId = String(row.userId ?? row.user_id ?? '');
-        const status = (row.status || 'absent') as 'present' | 'absent' | 'excused';
-        if (userId) byUserId[userId] = status;
+      setIsReviewingExcuse(true);
+      await engagementService.reviewExcuse(selectedExcuse.id, {
+        status: excuseDecision,
+        review_notes: excuseReviewNotes.trim() || undefined,
       });
+      await loadEngagementData();
+      setShowExcuseReviewDialog(false);
+      setSelectedExcuse(null);
+      setExcuseReviewNotes('');
+      toast.success(`Excuse ${excuseDecision === 'approved' ? 'approved' : 'rejected'} successfully.`);
+    } catch {
+      toast.error('Failed to review excuse. Please try again.');
+    } finally {
+      setIsReviewingExcuse(false);
+    }
+  };
+
+  // Attendance handlers (Process 7.0)
+  const handleOpenAttendance = async (event: any) => {
+    const eventDate = event.occurrenceDate
+      ? new Date(`${event.occurrenceDate}T00:00:00`)
+      : new Date(event.date);
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const tomorrowStart = new Date(todayStart.getTime() + 86400000);
+
+    // Future occurrences open read-only so pre-set excuse decisions (excused/absent) are visible
+    setAttendanceReadOnly(eventDate < todayStart || eventDate >= tomorrowStart);
+    attendanceChangedRef.current = false;
+    setAttendanceSearch('');
+
+    try {
+      if (attendanceList.length === 0) {
+        await loadAttendanceMembers();
+      }
+      setSelectedEvent(event);
+      const dateKey = event.occurrenceDate || formatDateKey(event.date);
+      const rows = await engagementService.getAttendance({
+        engagement_id: Number(event.series_id ?? event.id),
+        session_date: dateKey,
+      });
+      const byUserId: Record<string, 'present' | 'absent' | 'excused'> = {};
+      const markedAtByUserId: Record<string, string> = {};
+      rows.forEach((row: any) => {
+        const userId = String(row.userId ?? row.user_id ?? row.user?.id ?? '');
+        const status = (row.status || 'absent') as 'present' | 'absent' | 'excused';
+        if (userId) {
+          byUserId[userId] = status;
+          const markedAt = row.updated_at || row.created_at || null;
+          if (markedAt) {
+            markedAtByUserId[userId] = String(markedAt);
+          }
+        }
+      });
+
+      const latestMarkedAt = Object.values(markedAtByUserId)
+        .filter(Boolean)
+        .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] || null;
+      setAttendanceLastSavedAt(latestMarkedAt);
 
       setAttendanceList(prev => prev.map(s => ({
         ...s,
-        status: byUserId[String(s.userId || '')] || 'absent',
+        status: byUserId[String(s.userId || '')] ?? null,
+        markedAt: markedAtByUserId[String(s.userId || '')] || null,
       })));
       setShowAttendanceDialog(true);
     } catch {
@@ -731,41 +785,55 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
     }
   };
 
-  const handleMarkAttendance = (scholarId: string, status: 'present' | 'absent' | 'excused') => {
-    setAttendanceList(attendanceList.map(s =>
-      s.id === scholarId ? { ...s, status } : s
-    ));
-  };
+  const getSelectedSessionDate = (event: any) =>
+    event.occurrenceDate || formatDateKey(event.date);
 
-  const handleSaveAttendance = async () => {
-    if (!selectedEvent) return;
+  const handleMarkAttendance = async (scholar: any, status: 'present' | 'absent') => {
+    if (!selectedEvent || !scholar.userId) return;
+    const scholarId = String(scholar.id);
+    const previous = { status: scholar.status ?? null, markedAt: scholar.markedAt ?? null };
+    const nowIso = new Date().toISOString();
+    const patchRow = (patch: { status: 'present' | 'absent' | 'excused' | null; markedAt: string | null }) =>
+      setAttendanceList(prev => prev.map(s => (String(s.id) === scholarId ? { ...s, ...patch } : s)));
 
+    patchRow({ status, markedAt: nowIso });
+    setAttendanceSavingIds(prev => [...prev, scholarId]);
     try {
-      const sessionDate = formatDateKey(selectedEvent.date);
-      const records = attendanceList
-        .map((s: any) => {
-          const status = (s.status === 'present' || s.status === 'excused' || s.status === 'absent' ? s.status : 'absent') as 'present' | 'absent' | 'excused';
-          return s.userId ? { user_id: Number(s.userId), status } : null;
-        })
-        .filter(Boolean) as Array<{ user_id: number; status: 'present' | 'absent' | 'excused' }>;
-
-      await trainingClient.upsertAttendanceSession({
-        session_date: sessionDate,
-        no_practice: false,
-        records,
-      });
-
-      setAttendanceMarkedDates(prev => new Set([...prev, sessionDate]));
-      await loadEngagementData();
-
-      setShowAttendanceDialog(false);
-      setSelectedEvent(null);
-      setAttendanceReadOnly(false);
-      toast.success('Attendance saved successfully');
-    } catch {
-      toast.error('Failed to save attendance');
+      await engagementService.saveAttendance(
+        selectedEvent.series_id ?? selectedEvent.id,
+        getSelectedSessionDate(selectedEvent),
+        [{ user_id: Number(scholar.userId), status }],
+      );
+      attendanceChangedRef.current = true;
+      setAttendanceLastSavedAt(nowIso);
+    } catch (error: any) {
+      patchRow(previous);
+      const message = String(error?.response?.data?.message || '').trim();
+      toast.error(message || 'Failed to save attendance for this scholar');
+    } finally {
+      setAttendanceSavingIds(prev => prev.filter(id => id !== scholarId));
     }
   };
+
+  const closeAttendanceDialog = async () => {
+    attendanceChangedRef.current = false;
+    setShowAttendanceDialog(false);
+    setSelectedEvent(null);
+    setAttendanceReadOnly(false);
+    setAttendanceLastSavedAt(null);
+    setAttendanceSearch('');
+    try {
+      await loadEngagementData();
+    } catch (error) {
+      console.error('Attendance was saved, but the event list could not be refreshed.', error);
+    }
+    try {
+      await onEventsChanged?.();
+    } catch (error) {
+      console.error('Attendance was saved, but dashboard attendance could not be refreshed.', error);
+    }
+  };
+
 
   const formatFileSize = (bytes: number) => {
     if (bytes === 0) return '0 Bytes';
@@ -775,14 +843,56 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
     return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i];
   };
 
-  const openAttachment = (file: any) => {
-    const backendBase = ((import.meta as any)?.env?.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api/v1').replace(/\/api\/v1\/?$/, '');
-    const rawTarget = file?.url || file?.path;
-    const normalized = String(rawTarget || '').replace(/^\/+/, '');
-    const finalUrl = /^https?:\/\//i.test(String(rawTarget || ''))
-      ? String(rawTarget)
-      : `${backendBase}/storage/${normalized}`;
-    window.open(finalUrl, '_blank', 'noopener,noreferrer');
+  const openAttachment = async (file: any) => {
+    setPreviewAttachment(file);
+    setPreviewAttachmentUrl(null);
+    setAttachmentPreviewError(null);
+    setIsPreviewingAttachment(true);
+
+    if (file?.excuseId) {
+      try {
+        const blob = await engagementService.downloadExcuseAttachment(file.excuseId);
+        setPreviewAttachmentUrl(URL.createObjectURL(blob));
+      } catch {
+        setAttachmentPreviewError('Unable to load the excuse attachment preview.');
+      } finally {
+        setIsPreviewingAttachment(false);
+      }
+      return;
+    }
+
+    if (file?.engagementId != null && Number.isInteger(file?.attachmentIndex)) {
+      try {
+        const blob = await engagementService.downloadAttachment(file.engagementId, file.attachmentIndex);
+        setPreviewAttachmentUrl(URL.createObjectURL(blob));
+      } catch {
+        setAttachmentPreviewError('Unable to load the engagement attachment preview.');
+      } finally {
+        setIsPreviewingAttachment(false);
+      }
+      return;
+    }
+
+    setAttachmentPreviewError('This engagement attachment is unavailable.');
+    setIsPreviewingAttachment(false);
+  };
+
+  const downloadPreviewAttachment = () => {
+    if (!previewAttachmentUrl || !previewAttachment) return;
+    const link = window.document.createElement('a');
+    link.href = previewAttachmentUrl;
+    link.download = previewAttachment.name || 'engagement-attachment';
+    window.document.body.appendChild(link);
+    link.click();
+    window.document.body.removeChild(link);
+  };
+
+  const getAttachmentPreviewKind = () => {
+    const name = String(previewAttachment?.name || '').toLowerCase();
+    const type = String(previewAttachment?.type || '').toLowerCase();
+    if (type.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp)$/i.test(name)) return 'image';
+    if (type.includes('pdf') || name.endsWith('.pdf')) return 'pdf';
+    return 'download';
   };
 
   const formatEventType = (value: string | undefined) => {
@@ -792,6 +902,23 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
     if (source === 'rehearsal') return 'Rehearsal';
     return 'Performance';
   };
+
+  if (isLoading) {
+    return (
+      <div className="rounded-lg border border-[#e0e0e0] bg-white p-4">
+        <div className="space-y-3 animate-pulse">
+          <div className="h-4 w-48 rounded bg-[#E5E7EB]" />
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="h-16 rounded-lg bg-[#F1F5F9]" />
+            <div className="h-16 rounded-lg bg-[#F1F5F9]" />
+            <div className="h-16 rounded-lg bg-[#F1F5F9]" />
+            <div className="h-16 rounded-lg bg-[#F1F5F9]" />
+          </div>
+          <div className="h-40 rounded-lg bg-[#F8FAFC]" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -819,41 +946,27 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
       {activeTab === 'engagements' && (
         <>
           {/* Quick Stats */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <div className="grid grid-cols-3 gap-4 w-full">
             <DashboardQuickStatCard
-              label="Admin Created (Needs Decision)"
+              label="Pending Director Decisions"
               value={adminForDirectorApproval.length}
               onClick={() => setEngagementViewTab('approval-queues')}
             />
 
             <DashboardQuickStatCard
-              label="Accepted"
+              label="Accepted Engagements"
               value={acceptedEngagements.length}
               onClick={() => setEngagementViewTab('accepted-list')}
             />
 
             <DashboardQuickStatCard
-              label="Your Requests (Waiting Admin)"
-              value={directorForAdminApproval.length}
-              onClick={() => setEngagementViewTab('approval-queues')}
-            />
-
-            <DashboardQuickStatCard
-              label="Total"
+              label="Total Engagements"
               value={engagements.length}
               onClick={() => setEngagementViewTab('accepted-list')}
             />
           </div>
 
           <div className="flex overflow-x-auto scrollbar-hide gap-2 pb-1">
-            <Button
-              variant={engagementViewTab === 'create-request' ? 'default' : 'outline'}
-              onClick={() => setEngagementViewTab('create-request')}
-              className={`shrink-0 whitespace-nowrap ${engagementViewTab === 'create-request' ? 'bg-[#7A1E1E] text-white hover:bg-[#6A1919]' : 'border-[#E0E0E0] text-[#6C757D] hover:bg-[#F8F9FA]'}`}
-            >
-              <Plus className="w-4 h-4 mr-2" />
-              Create Request
-            </Button>
             <Button
               variant={engagementViewTab === 'approval-queues' ? 'default' : 'outline'}
               onClick={() => setEngagementViewTab('approval-queues')}
@@ -873,430 +986,6 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
           </div>
 
           <div id="section-all-engagements">
-            {engagementViewTab === 'create-request' && (
-              <Card className="border-[#e0e0e0]">
-                <CardHeader>
-                  <CardTitle className="text-[#7A1E1E]">Create Engagement Request</CardTitle>
-                  <CardDescription>Submit a new performance opportunity for admin approval</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="space-y-5">
-                    {engagementFormSummary && (
-                      <div className="p-3 bg-red-50 rounded border border-red-200">
-                        <p className="text-xs text-red-700">{engagementFormSummary}</p>
-                      </div>
-                    )}
-
-                    <div className="space-y-2">
-                      <Label htmlFor="eventNameInline">Event Name <span aria-hidden="true">*</span></Label>
-                      <Input
-                        id="eventNameInline"
-                        value={newEngagement.eventName}
-                        onChange={(e) => setNewEngagement({ ...newEngagement, eventName: e.target.value })}
-                        onBlur={() => handleEngagementFieldBlur('eventName')}
-                        placeholder="e.g., Regional Arts Competition"
-                        className={engagementTouched.eventName && engagementErrors.eventName ? 'border-red-600 ring-1 ring-red-500/30' : ''}
-                        required
-                        aria-required="true"
-                      />
-                      {engagementTouched.eventName && engagementErrors.eventName && (
-                        <p className="text-red-500 text-xs" role="alert">{engagementErrors.eventName}</p>
-                      )}
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label htmlFor="eventTypeInline">Event Type <span aria-hidden="true">*</span></Label>
-                      <Select
-                        value={selectedEngagementEventType || undefined}
-                        onValueChange={(value) => {
-                          const normalized = value as 'performance' | 'parade' | 'competition' | 'concert' | 'other';
-                          setSelectedEngagementEventType(normalized);
-                          if (normalized !== 'other') {
-                            setCustomEngagementEventType('');
-                            setNewEngagement({ ...newEngagement, eventType: normalized });
-                          } else {
-                            setNewEngagement({ ...newEngagement, eventType: '' });
-                          }
-                        }}
-                      >
-                        <SelectTrigger
-                          id="eventTypeInline"
-                          className={`h-10 text-sm ${
-                            engagementTouched.eventType && engagementErrors.eventType ? 'border-2 border-red-600 ring-1 ring-red-500/30' : 'border-2 border-gray-200'
-                          }`}
-                          onBlur={() => handleEngagementFieldBlur('eventType')}
-                          aria-required="true"
-                        >
-                          <SelectValue placeholder="Select" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="performance">Performance</SelectItem>
-                          <SelectItem value="parade">Parade</SelectItem>
-                          <SelectItem value="competition">Competition</SelectItem>
-                          <SelectItem value="concert">Concert</SelectItem>
-                          <SelectItem value="other">Other (Specify)</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      {selectedEngagementEventType === 'other' && (
-                        <Input
-                          id="eventTypeOtherInline"
-                          value={customEngagementEventType}
-                          onChange={(e) => {
-                            const value = e.target.value;
-                            setCustomEngagementEventType(value);
-                            setNewEngagement({ ...newEngagement, eventType: value });
-                          }}
-                          onBlur={() => handleEngagementFieldBlur('eventType')}
-                          placeholder="Specify event type"
-                          className={engagementTouched.eventType && engagementErrors.eventType ? 'border-red-600 ring-1 ring-red-500/30' : ''}
-                          required
-                          aria-required="true"
-                        />
-                      )}
-                      {engagementTouched.eventType && engagementErrors.eventType && (
-                        <p className="text-red-500 text-xs" role="alert">{engagementErrors.eventType}</p>
-                      )}
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label htmlFor="descriptionInline">Description <span aria-hidden="true">*</span></Label>
-                      <Textarea
-                        id="descriptionInline"
-                        value={newEngagement.description}
-                        onChange={(e) => setNewEngagement({ ...newEngagement, description: e.target.value })}
-                        onBlur={() => handleEngagementFieldBlur('description')}
-                        placeholder="Brief description of the event"
-                        rows={3}
-                        className={engagementTouched.description && engagementErrors.description ? 'border-red-600 ring-1 ring-red-500/30' : ''}
-                        required
-                        aria-required="true"
-                      />
-                      {engagementTouched.description && engagementErrors.description && (
-                        <p className="text-red-500 text-xs" role="alert">{engagementErrors.description}</p>
-                      )}
-                    </div>
-
-                    <div className="space-y-4 pt-4 border-t">
-                      <h4 className="font-medium">Organizer Information</h4>
-                      <div className="space-y-2">
-                        <Label htmlFor="organizationInline">Organization Name <span aria-hidden="true">*</span></Label>
-                        <Input
-                          id="organizationInline"
-                          value={newEngagement.organization}
-                          onChange={(e) => setNewEngagement({ ...newEngagement, organization: e.target.value })}
-                          onBlur={() => handleEngagementFieldBlur('organization')}
-                          placeholder="e.g., Bicol Arts Council"
-                          className={engagementTouched.organization && engagementErrors.organization ? 'border-red-600 ring-1 ring-red-500/30' : ''}
-                          required
-                          aria-required="true"
-                        />
-                        {engagementTouched.organization && engagementErrors.organization && (
-                          <p className="text-red-500 text-xs" role="alert">{engagementErrors.organization}</p>
-                        )}
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div className="space-y-2">
-                          <Label htmlFor="contactPersonInline">Contact Person</Label>
-                          <Input
-                            id="contactPersonInline"
-                            value={newEngagement.contactPerson}
-                            onChange={(e) => setNewEngagement({ ...newEngagement, contactPerson: e.target.value })}
-                            placeholder="e.g., Juan Dela Cruz"
-                          />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="contactEmailInline">Contact Email</Label>
-                          <Input
-                            id="contactEmailInline"
-                            type="email"
-                            value={newEngagement.contactEmail}
-                            onChange={(e) => setNewEngagement({ ...newEngagement, contactEmail: e.target.value })}
-                            onBlur={() => handleEngagementFieldBlur('contactEmail')}
-                            placeholder="email@example.com"
-                            className={engagementTouched.contactEmail && engagementErrors.contactEmail ? 'border-red-600 ring-1 ring-red-500/30' : ''}
-                          />
-                          {engagementTouched.contactEmail && engagementErrors.contactEmail && (
-                            <p className="text-red-500 text-xs" role="alert">{engagementErrors.contactEmail}</p>
-                          )}
-                        </div>
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="contactPhoneInline">Contact Phone</Label>
-                        <Input
-                          id="contactPhoneInline"
-                          value={newEngagement.contactPhone}
-                          onChange={(e) => setNewEngagement({ ...newEngagement, contactPhone: e.target.value })}
-                          onBlur={() => handleEngagementFieldBlur('contactPhone')}
-                          placeholder="+63 XXX XXX XXXX"
-                          className={engagementTouched.contactPhone && engagementErrors.contactPhone ? 'border-red-600 ring-1 ring-red-500/30' : ''}
-                        />
-                        {engagementTouched.contactPhone && engagementErrors.contactPhone && (
-                          <p className="text-red-500 text-xs" role="alert">{engagementErrors.contactPhone}</p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="space-y-4 pt-4 border-t">
-                      <h4 className="font-medium">Date & Venue</h4>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div className="space-y-2">
-                          <Label htmlFor="engDateInline">Date <span aria-hidden="true">*</span></Label>
-                          <Input
-                            id="engDateInline"
-                            type="date"
-                            min={getTodayDateValue()}
-                            value={newEngagement.date}
-                            onChange={(e) => setNewEngagement({ ...newEngagement, date: e.target.value })}
-                            onBlur={() => handleEngagementFieldBlur('date')}
-                            className={engagementTouched.date && engagementErrors.date ? 'border-red-600 ring-1 ring-red-500/30' : ''}
-                            required
-                            aria-required="true"
-                          />
-                          {engagementTouched.date && engagementErrors.date && (
-                            <p className="text-red-500 text-xs" role="alert">{engagementErrors.date}</p>
-                          )}
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="engTimeInline">Time <span aria-hidden="true">*</span></Label>
-                          <Input
-                            id="engTimeInline"
-                            type="time"
-                            value={newEngagement.time}
-                            onChange={(e) => setNewEngagement({ ...newEngagement, time: e.target.value })}
-                            onBlur={() => handleEngagementFieldBlur('time')}
-                            className={engagementTouched.time && engagementErrors.time ? 'border-red-600 ring-1 ring-red-500/30' : ''}
-                            required
-                            aria-required="true"
-                          />
-                          {engagementTouched.time && engagementErrors.time && (
-                            <p className="text-red-500 text-xs" role="alert">{engagementErrors.time}</p>
-                          )}
-                        </div>
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="engVenueInline">Venue <span aria-hidden="true">*</span></Label>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div className="space-y-2">
-                            <Label htmlFor="engVenueRegionInline" className="text-xs text-muted-foreground">Region</Label>
-                            <Select
-                              value={engagementVenueAddress.region || undefined}
-                              onValueChange={(value) => {
-                                setEngagementVenueAddress((prev) => ({
-                                  ...prev,
-                                  region: value,
-                                  province: '',
-                                  city: '',
-                                  barangay: '',
-                                }));
-                              }}
-                            >
-                              <SelectTrigger
-                                id="engVenueRegionInline"
-                                className={`h-10 text-sm ${
-                                  engagementTouched.venue && engagementErrors.venue ? 'border-2 border-red-600 ring-1 ring-red-500/30' : 'border-2 border-gray-200'
-                                }`}
-                                onBlur={() => handleEngagementFieldBlur('venue')}
-                                aria-required="true"
-                              >
-                                <SelectValue placeholder="Select region" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {regionOptions.map((region) => (
-                                  <SelectItem key={region.code} value={region.name}>{region.name}</SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
-
-                          <div className="space-y-2">
-                            <Label htmlFor="engVenueProvinceInline" className="text-xs text-muted-foreground">Province</Label>
-                            <Select
-                              value={engagementVenueAddress.province || undefined}
-                              onValueChange={(value) => {
-                                setEngagementVenueAddress((prev) => ({
-                                  ...prev,
-                                  province: value,
-                                  city: '',
-                                  barangay: '',
-                                }));
-                              }}
-                              disabled={!engagementVenueAddress.region || provinceOptions.length === 0}
-                            >
-                              <SelectTrigger
-                                id="engVenueProvinceInline"
-                                className={`h-10 text-sm ${
-                                  engagementTouched.venue && engagementErrors.venue ? 'border-2 border-red-600 ring-1 ring-red-500/30' : 'border-2 border-gray-200'
-                                }`}
-                                onBlur={() => handleEngagementFieldBlur('venue')}
-                                aria-required="true"
-                              >
-                                <SelectValue placeholder="Select province" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {provinceOptions.map((province) => (
-                                  <SelectItem key={province.code} value={province.name}>{province.name}</SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
-
-                          <div className="space-y-2">
-                            <Label htmlFor="engVenueCityInline" className="text-xs text-muted-foreground">City / Municipality</Label>
-                            <Select
-                              value={engagementVenueAddress.city || undefined}
-                              onValueChange={(value) => {
-                                setEngagementVenueAddress((prev) => ({
-                                  ...prev,
-                                  city: value,
-                                  barangay: '',
-                                }));
-                              }}
-                              disabled={!engagementVenueAddress.region || (provinceOptions.length > 0 && !engagementVenueAddress.province)}
-                            >
-                              <SelectTrigger
-                                id="engVenueCityInline"
-                                className={`h-10 text-sm ${
-                                  engagementTouched.venue && engagementErrors.venue ? 'border-2 border-red-600 ring-1 ring-red-500/30' : 'border-2 border-gray-200'
-                                }`}
-                                onBlur={() => handleEngagementFieldBlur('venue')}
-                                aria-required="true"
-                              >
-                                <SelectValue placeholder="Select city" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {cityOptions.map((city) => (
-                                  <SelectItem key={city.code} value={city.name}>{city.name}</SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
-
-                          <div className="space-y-2">
-                            <Label htmlFor="engVenueBarangayInline" className="text-xs text-muted-foreground">Barangay</Label>
-                            <Select
-                              value={engagementVenueAddress.barangay || undefined}
-                              onValueChange={(value) => {
-                                setEngagementVenueAddress((prev) => ({ ...prev, barangay: value }));
-                              }}
-                              disabled={!engagementVenueAddress.city}
-                            >
-                              <SelectTrigger
-                                id="engVenueBarangayInline"
-                                className={`h-10 text-sm ${
-                                  engagementTouched.venue && engagementErrors.venue ? 'border-2 border-red-600 ring-1 ring-red-500/30' : 'border-2 border-gray-200'
-                                }`}
-                                onBlur={() => handleEngagementFieldBlur('venue')}
-                                aria-required="true"
-                              >
-                                <SelectValue placeholder="Select barangay" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {barangayOptions.map((barangay) => (
-                                  <SelectItem key={barangay.code} value={barangay.name}>{barangay.name}</SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        </div>
-                        {isLoadingVenueOptions && (
-                          <p className="text-xs text-muted-foreground">Loading location choices...</p>
-                        )}
-
-                        <Input
-                          id="engVenueStreetInline"
-                          value={engagementVenueAddress.street}
-                          onChange={(e) => setEngagementVenueAddress((prev) => ({ ...prev, street: e.target.value }))}
-                          onBlur={() => handleEngagementFieldBlur('venue')}
-                          placeholder="Street / Building / Landmark"
-                          className={engagementTouched.venue && engagementErrors.venue ? 'border-red-600 ring-1 ring-red-500/30' : ''}
-                          required
-                          aria-required="true"
-                        />
-                        {newEngagement.venue && (
-                          <p className="text-xs text-muted-foreground">Full venue: {newEngagement.venue}</p>
-                        )}
-                        {engagementTouched.venue && engagementErrors.venue && (
-                          <p className="text-red-500 text-xs" role="alert">{engagementErrors.venue}</p>
-                        )}
-                      </div>
-
-                      <div className="space-y-2">
-                        <Label htmlFor="engAttireInline">Attire</Label>
-                        <Input
-                          id="engAttireInline"
-                          value={newEngagement.attire}
-                          onChange={(e) => setNewEngagement({ ...newEngagement, attire: e.target.value })}
-                          placeholder="e.g., Formal black, School uniform, Casual"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="space-y-2 pt-4 border-t">
-                      <Label>Attachments</Label>
-                      <p className="text-xs text-[#6c757d]">Upload supporting documents (PDF, DOC, DOCX, JPG, PNG - Max 5MB each)</p>
-                      <div className="border-2 border-dashed rounded-lg p-4">
-                        <input
-                          type="file"
-                          multiple
-                          accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
-                          onChange={handleFileChange}
-                          className="hidden"
-                          id="file-upload-inline"
-                        />
-                        <label htmlFor="file-upload-inline" className="cursor-pointer">
-                          <div className="flex flex-col items-center">
-                            <Upload className="w-8 h-8 text-[#6c757d] mb-2" />
-                            <p className="text-sm text-[#6c757d]">Click to upload files</p>
-                          </div>
-                        </label>
-                      </div>
-
-                      {newEngagement.attachments.length > 0 && (
-                        <div className="space-y-2 mt-3">
-                          {newEngagement.attachments.map((file, idx) => (
-                            <div key={idx} className="flex items-center justify-between p-2 bg-gray-50 rounded">
-                              <div className="flex items-center space-x-2">
-                                <FileText className="w-4 h-4" />
-                                <div>
-                                  <p className="text-sm">{file.name}</p>
-                                  <p className="text-xs text-[#6c757d]">{formatFileSize(file.size)}</p>
-                                </div>
-                              </div>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleRemoveFile(idx)}
-                              >
-                                <XCircle className="w-4 h-4 text-red-500" />
-                              </Button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="p-3 bg-orange-50 rounded flex items-start space-x-2">
-                      <AlertCircle className="w-4 h-4 text-orange-600 mt-0.5 flex-shrink-0" />
-                      <p className="text-xs text-orange-800">
-                        This request will be sent to admin for review and approval before being finalized.
-                        You will be notified once a decision is made.
-                      </p>
-                    </div>
-
-                    <div className="flex justify-end">
-                      <Button
-                        onClick={handleCreateEngagementRequest}
-                        className="bg-[#7A1E1E] hover:bg-[#6A1919]"
-                      >
-                        <Send className="w-4 h-4 mr-2" />
-                        Submit for Approval
-                      </Button>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-
             {/* Combined approval queues */}
             {engagementViewTab === 'approval-queues' && (
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
@@ -1310,29 +999,45 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
                     {adminForDirectorApproval.length > 0 ? (
                       <div className="space-y-4">
                         {adminForDirectorApproval.map((engagement) => (
-                          <div key={engagement.id} className="border rounded-lg p-4">
-                            <div className="flex items-start justify-between mb-3">
-                              <div className="flex-1">
-                                <h4 className="font-medium text-[#7A1E1E]">{engagement.eventName}</h4>
-                                <p className="text-sm text-[#6c757d] mt-1">{engagement.description}</p>
-                                <p className="text-xs text-[#6c757d] mt-2">
-                                  From: {engagement.requesterName} ({engagement.requesterOrg})
-                                </p>
+                          <div
+                            key={`${engagement.id}-${formatDateKey(engagement.date)}`}
+                            className="border rounded-lg p-4 cursor-pointer hover:shadow-md transition-shadow"
+                            onClick={(e) => {
+                              if (isInteractiveTarget(e.target)) return;
+                              setSelectedEngagementDetails(engagement);
+                              setShowEngagementDetailsDialog(true);
+                            }}
+                          >
+                            {(() => {
+                              const isPastDate = isPastEngagementDate(engagement.date);
+                              return (
+                                <>
+                            <div className="flex items-start justify-between gap-3 mb-3">
+                              <div className="flex-1 min-w-0">
+                                <h4 className="font-medium text-[#7A1E1E] break-words">{engagement.eventName}</h4>
+                                <p className="text-sm text-[#6c757d] mt-1 break-words">{engagement.description}</p>
+                                {(engagement.requesterName || engagement.requesterOrg) && (
+                                  <p className="text-xs text-[#6c757d] mt-2">
+                                    From: {[engagement.requesterName, engagement.requesterOrg].filter(Boolean).join(' · ')}
+                                  </p>
+                                )}
                               </div>
-                              <Badge variant="secondary">Pending</Badge>
+                              <Badge variant="secondary" className="shrink-0">Pending</Badge>
                             </div>
-                            <div className="flex items-center space-x-4 mt-3 text-sm text-[#6c757d]">
-                              <div className="flex items-center">
-                                <Calendar className="w-4 h-4 mr-1" />
-                                {engagement.date.toLocaleDateString()}
+                            <div className="grid grid-cols-1 gap-2 mt-3 text-sm text-[#6c757d]">
+                              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                                <div className="flex items-center">
+                                  <Calendar className="w-4 h-4 mr-1 shrink-0" />
+                                  {engagement.date.toLocaleDateString()}
+                                </div>
+                                <div className="flex items-center">
+                                  <Clock className="w-4 h-4 mr-1 shrink-0" />
+                                  {engagement.time}
+                                </div>
                               </div>
-                              <div className="flex items-center">
-                                <Clock className="w-4 h-4 mr-1" />
-                                {engagement.time}
-                              </div>
-                              <div className="flex items-center">
-                                <MapPin className="w-4 h-4 mr-1" />
-                                {engagement.venue}
+                              <div className="flex items-start">
+                                <MapPin className="w-4 h-4 mr-1 mt-0.5 shrink-0" />
+                                <span className="break-words">{engagement.venue}</span>
                               </div>
                             </div>
 
@@ -1346,17 +1051,9 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
                                       <span>{file.name}</span>
                                       {file.size > 0 && <span className="text-[#6c757d]">({formatFileSize(file.size)})</span>}
                                     </div>
-                                    {(file.url || file.path) && (
-                                      <Button variant="ghost" size="sm" className="h-6" onClick={() => {
-                                        const backendBase = ((import.meta as any)?.env?.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api/v1').replace(/\/api\/v1\/?$/, '');
-                                        const rawTarget = file.url || file.path;
-                                        const normalized = String(rawTarget || '').replace(/^\/+/, '');
-                                        const finalUrl = /^https?:\/\//i.test(String(rawTarget || ''))
-                                          ? String(rawTarget)
-                                          : `${backendBase}/storage/${normalized}`;
-                                        window.open(finalUrl, '_blank', 'noopener,noreferrer');
-                                      }}>
-                                        <Download className="w-3 h-3" />
+                                    {Number.isInteger(file.attachmentIndex) && (
+                                      <Button variant="ghost" size="sm" className="h-6" onClick={() => void openAttachment(file)}>
+                                        <Eye className="w-3 h-3" />
                                       </Button>
                                     )}
                                   </div>
@@ -1367,8 +1064,16 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
                             <div className="flex gap-2 mt-4">
                               <Button
                                 size="sm"
-                                onClick={() => handleAcceptEngagement(engagement.id)}
-                                className="flex-1 bg-green-600 hover:bg-green-700"
+                                onClick={() => {
+                                  if (isPastDate) {
+                                    setPastAcceptTarget(engagement);
+                                    return;
+                                  }
+                                  setAcceptTarget(engagement);
+                                }}
+                                className={`flex-1 ${isPastDate ? 'bg-green-300 hover:bg-green-300' : 'bg-green-600 hover:bg-green-700'}`}
+                                title={isPastDate ? 'This date has passed' : 'Accept engagement'}
+                                aria-disabled={isPastDate}
                               >
                                 <CheckCircle className="w-4 h-4 mr-1" />
                                 Accept
@@ -1386,6 +1091,9 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
                                 Reject
                               </Button>
                             </div>
+                                </>
+                              );
+                            })()}
                           </div>
                         ))}
                       </div>
@@ -1399,82 +1107,68 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
                 </CardContent>
               </Card>
 
-              <Card id="section-awaiting-approval" className="border-orange-200 bg-orange-50/50">
+              <Card id="section-excuse-queue" className="border-amber-200 bg-amber-50/40">
                 <CardHeader>
-                  <CardTitle className="text-orange-700 flex items-center">
-                    <Send className="w-5 h-5 mr-2" />
-                    Your Engagement Requests (Waiting Admin Approval)
+                  <CardTitle className="text-amber-700 flex items-center">
+                    <AlertCircle className="w-5 h-5 mr-2" />
+                    Excuse Submissions
                   </CardTitle>
-                  <CardDescription>These are your submitted requests that admin still needs to review</CardDescription>
+                  <CardDescription>Review excuse requests submitted before or within two days after each session.</CardDescription>
                 </CardHeader>
                 <CardContent>
                   <ScrollArea className="h-[500px] pr-4">
-                    {directorForAdminApproval.length > 0 ? (
-                      <div className="space-y-4">
-                        {directorForAdminApproval.map((engagement) => (
-                          <div key={engagement.id} className="border border-orange-200 rounded-lg p-4 bg-white">
-                            <div className="flex items-start justify-between mb-3">
-                              <div className="flex-1">
-                                <h4 className="font-medium">{engagement.eventName}</h4>
-                                <p className="text-sm text-[#6c757d] mt-1">{engagement.description}</p>
+                    {pendingExcuses.length > 0 ? (
+                      <div className="space-y-3">
+                        {pendingExcuses.map((excuse) => (
+                          <div
+                            key={excuse.id}
+                            className="border border-amber-200 rounded-lg bg-white p-3 cursor-pointer hover:shadow-md transition-shadow"
+                            onClick={(e) => {
+                              if (isInteractiveTarget(e.target)) return;
+                              setSelectedExcuseDetails(excuse);
+                              setShowExcuseDetailsDialog(true);
+                            }}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <h4 className="font-medium text-[#1A1A1A]">{excuse.studentName}</h4>
+                                <p className="text-xs text-[#6c757d] mt-1">{excuse.engagementName}</p>
+                                {excuse.sessionDate && (
+                                  <p className="text-xs text-[#6c757d] mt-1">
+                                    Session: {excuse.sessionDate.toLocaleDateString()}
+                                  </p>
+                                )}
                               </div>
-                              <Badge className="bg-orange-500">Pending Approval</Badge>
-                            </div>
-                            <div className="flex items-center space-x-4 mt-3 text-sm text-[#6c757d]">
-                              <div className="flex items-center">
-                                <Calendar className="w-4 h-4 mr-1" />
-                                {engagement.date.toLocaleDateString()}
-                              </div>
-                              <div className="flex items-center">
-                                <Clock className="w-4 h-4 mr-1" />
-                                {engagement.time}
-                              </div>
-                              <div className="flex items-center">
-                                <MapPin className="w-4 h-4 mr-1" />
-                                {engagement.venue}
-                              </div>
+                              <Badge className="bg-yellow-50 text-yellow-700 border border-yellow-200">Pending</Badge>
                             </div>
 
-                            {engagement.attachments.length > 0 && (
-                              <div className="mt-3 p-2 bg-gray-50 rounded">
-                                <p className="text-xs font-medium text-[#6c757d] mb-2">Attachments:</p>
-                                {engagement.attachments.map((file: any) => (
-                                  <div key={file.id} className="flex items-center justify-between text-xs">
-                                    <div className="flex items-center space-x-2">
-                                      <FileText className="w-3 h-3" />
-                                      <span>{file.name}</span>
-                                    </div>
-                                    {(file.url || file.path) && (
-                                      <Button variant="ghost" size="sm" className="h-6" onClick={() => {
-                                        const backendBase = ((import.meta as any)?.env?.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api/v1').replace(/\/api\/v1\/?$/, '');
-                                        const rawTarget = file.url || file.path;
-                                        const normalized = String(rawTarget || '').replace(/^\/+/, '');
-                                        const finalUrl = /^https?:\/\//i.test(String(rawTarget || ''))
-                                          ? String(rawTarget)
-                                          : `${backendBase}/storage/${normalized}`;
-                                        window.open(finalUrl, '_blank', 'noopener,noreferrer');
-                                      }}>
-                                        <Download className="w-3 h-3" />
-                                      </Button>
-                                    )}
-                                  </div>
-                                ))}
+                            <p className="text-sm text-[#374151] mt-3 line-clamp-4">{excuse.reason}</p>
+
+                            {excuse.attachment && (
+                              <div className="mt-3 p-2 rounded bg-gray-50 border border-gray-200 flex items-center justify-between text-xs">
+                                <span className="truncate">{excuse.attachment.name}</span>
+                                <Button size="sm" variant="ghost" className="h-6" onClick={() => void openAttachment(excuse.attachment)}>
+                                  <Eye className="w-3 h-3 mr-1" />
+                                  Preview
+                                </Button>
                               </div>
                             )}
 
-                            <div className="mt-3 p-2 bg-blue-50 rounded flex items-start space-x-2">
-                              <AlertCircle className="w-4 h-4 text-blue-600 mt-0.5" />
-                              <p className="text-xs text-blue-800">
-                                This request is being reviewed by admin. You'll be notified once a decision is made.
-                              </p>
+                            <div className="mt-3 flex gap-2">
+                              <Button size="sm" className="flex-1 bg-green-600 hover:bg-green-700" onClick={() => handleOpenExcuseReview(excuse, 'approved')}>
+                                <CheckCircle className="w-4 h-4 mr-1" />Accept
+                              </Button>
+                              <Button size="sm" variant="destructive" className="flex-1" onClick={() => handleOpenExcuseReview(excuse, 'rejected')}>
+                                <XCircle className="w-4 h-4 mr-1" />Reject
+                              </Button>
                             </div>
                           </div>
                         ))}
                       </div>
                     ) : (
                       <div className="text-center py-8 text-muted-foreground">
-                        <Send className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                        <p>No requests are waiting for admin approval</p>
+                        <AlertCircle className="w-10 h-10 mx-auto mb-3 opacity-50" />
+                        <p>No pending excuses to review</p>
                       </div>
                     )}
                   </ScrollArea>
@@ -1487,12 +1181,37 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
             {engagementViewTab === 'accepted-list' && (
             <Card id="section-accepted-engagements" className="border-[#e0e0e0]">
               <CardHeader>
-                <CardTitle className="text-[#7A1E1E]">Accepted Engagements</CardTitle>
-                <CardDescription>Upcoming/current engagements are shown first; past engagements are listed below.</CardDescription>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <CardTitle className="text-[#7A1E1E]">Accepted Engagements</CardTitle>
+                    <CardDescription>Upcoming/current engagements are shown first; past engagements are listed below.</CardDescription>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant={acceptedEngagementViewMode === 'list' ? 'default' : 'outline'}
+                      onClick={() => setAcceptedEngagementViewMode('list')}
+                      className={acceptedEngagementViewMode === 'list' ? 'bg-[#7A1E1E] hover:bg-[#6A1919]' : ''}
+                    >
+                      <FileText className="w-4 h-4 mr-1" />
+                      List View
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={acceptedEngagementViewMode === 'calendar' ? 'default' : 'outline'}
+                      onClick={() => setAcceptedEngagementViewMode('calendar')}
+                      className={acceptedEngagementViewMode === 'calendar' ? 'bg-[#7A1E1E] hover:bg-[#6A1919]' : ''}
+                    >
+                      <Calendar className="w-4 h-4 mr-1" />
+                      Calendar View
+                    </Button>
+                  </div>
+                </div>
               </CardHeader>
               <CardContent>
-                <ScrollArea className="h-[500px] pr-4">
-                  {sortedAcceptedEngagements.length > 0 ? (
+                {acceptedEngagementViewMode === 'list' ? (
+                  <ScrollArea className="h-[500px] pr-4">
+                    {sortedAcceptedEngagements.length > 0 ? (
                     <div className="border rounded-lg overflow-hidden">
                       <div className="hidden md:grid grid-cols-12 gap-2 bg-[#F8F9FA] border-b px-3 py-2 text-xs font-semibold text-[#6C757D]">
                         <div className="col-span-4">Event</div>
@@ -1506,9 +1225,8 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
                         {sortedAcceptedEngagements.map((engagement) => {
                           const isPastEngagement = engagement.date < todayStart;
                           const isFutureEngagement = engagement.date >= new Date(todayStart.getTime() + 86400000);
-                          const isToday = !isPastEngagement && !isFutureEngagement;
                           return (
-                          <div key={engagement.id} className="px-3 py-3">
+                          <div key={`${engagement.id}-${formatDateKey(engagement.date)}`} className="px-3 py-3">
                             <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
                               <div className="md:col-span-4 min-w-0">
                                 <div className="flex items-center gap-2">
@@ -1542,7 +1260,7 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
                                 <span className="truncate">{engagement.venue}</span>
                               </div>
 
-                              <div className="md:col-span-2 flex justify-start md:justify-end">
+                              <div className="md:col-span-2 flex flex-col items-start md:items-end gap-2">
                                 <Button
                                   size="sm"
                                   onClick={() => handleOpenAttendance(engagement)}
@@ -1553,6 +1271,19 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
                                   <Users className="w-4 h-4 mr-2" />
                                   {isPastEngagement ? 'View Attendance' : isFutureEngagement ? 'Not Yet' : 'Check Attendance'}
                                 </Button>
+                                {engagement.status === 'completed' ? (
+                                  <Badge className="bg-green-600">Completed</Badge>
+                                ) : !isFutureEngagement && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => handleMarkEngagementCompleted(engagement.id)}
+                                    className="border-[#7A1E1E] text-[#7A1E1E] hover:bg-[#7A1E1E]/10"
+                                  >
+                                    <CheckCircle className="w-4 h-4 mr-2" />
+                                    Mark as Completed
+                                  </Button>
+                                )}
                               </div>
                             </div>
 
@@ -1561,13 +1292,219 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
                         })}
                       </div>
                     </div>
-                  ) : (
-                    <div className="text-center py-8 text-muted-foreground">
-                      <CheckCircle className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                      <p>No accepted engagements</p>
+                    ) : (
+                      <div className="text-center py-8 text-muted-foreground">
+                        <CheckCircle className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                        <p>No accepted engagements</p>
+                      </div>
+                    )}
+                  </ScrollArea>
+                ) : (
+                  <div className="grid grid-cols-1 xl:grid-cols-[360px_1fr] gap-4">
+                    <div className="border rounded-lg p-4 bg-[#F8FAFC]">
+                      <div className="flex items-center justify-between mb-3">
+                        <button
+                          onClick={() => moveAcceptedCalendar(-1)}
+                          className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 text-slate-500 font-bold"
+                          type="button"
+                          aria-label="Previous month"
+                        >
+                          ‹
+                        </button>
+                        <span className="text-sm font-semibold text-[#1A1A1A]">
+                          {acceptedCalendarMode === 'month'
+                            ? new Date(acceptedCalendarViewDate.year, acceptedCalendarViewDate.month, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+                            : acceptedCalendarMode === 'week'
+                              ? `${new Date(`${acceptedVisibleCalendarDates[0]}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - ${new Date(`${acceptedVisibleCalendarDates[6]}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`
+                              : new Date(`${resolvedSelectedAcceptedDate ?? formatDateKey(new Date())}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
+                        </span>
+                        <button
+                          onClick={() => moveAcceptedCalendar(1)}
+                          className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 text-slate-500 font-bold"
+                          type="button"
+                          aria-label="Next month"
+                        >
+                          ›
+                        </button>
+                      </div>
+
+                      <div className="mb-3 grid grid-cols-3 gap-1 rounded-md bg-white p-1" role="group" aria-label="Calendar view">
+                        {(['month', 'week', 'day'] as const).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            aria-pressed={acceptedCalendarMode === mode}
+                            onClick={() => setAcceptedCalendarMode(mode)}
+                            className={`min-h-10 rounded px-2 text-sm capitalize ${acceptedCalendarMode === mode ? 'bg-[#7A1E1E] text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                          >
+                            {mode}
+                          </button>
+                        ))}
+                      </div>
+
+                      {acceptedCalendarMode === 'month' && <>
+                      <div className="grid grid-cols-7 mb-2">
+                        {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((day) => (
+                          <div key={day} className="text-center text-[10px] font-semibold text-slate-400 py-1">{day}</div>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-7 gap-y-1">
+                        {(() => {
+                          const { year, month } = acceptedCalendarViewDate;
+                          const firstDay = new Date(year, month, 1).getDay();
+                          const startOffset = (firstDay + 6) % 7;
+                          const daysInMonth = new Date(year, month + 1, 0).getDate();
+                          const todayKey = formatDateKey(new Date());
+
+                          return (
+                            <>
+                              {Array.from({ length: startOffset }).map((_, i) => <div key={`empty-${i}`} />)}
+                              {Array.from({ length: daysInMonth }).map((_, i) => {
+                                const day = i + 1;
+                                const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                                const hasEvents = acceptedEventsByDate.has(dateKey);
+                                const isSelected = resolvedSelectedAcceptedDate === dateKey;
+                                const isToday = dateKey === todayKey;
+
+                                return (
+                                  <div key={dateKey} className="flex flex-col items-center">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAcceptedCalendarDateSelect(dateKey)}
+                                      className={`w-8 h-8 flex items-center justify-center rounded-full text-xs font-medium transition-all ${
+                                        isSelected
+                                          ? 'bg-[#7A1E1E] text-white'
+                                          : hasEvents
+                                          ? 'text-[#1A1A1A] hover:bg-white'
+                                          : 'text-slate-300 hover:bg-slate-100'
+                                      } ${isToday && !isSelected ? 'ring-1 ring-amber-400' : ''}`}
+                                      title={hasEvents ? 'Has accepted engagements' : 'No accepted engagements'}
+                                    >
+                                      {day}
+                                    </button>
+                                    {hasEvents && (
+                                      <div className={`w-1.5 h-1.5 rounded-full mt-0.5 ${isSelected ? 'bg-[#7A1E1E]' : 'bg-green-500'}`} />
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </>
+                          );
+                        })()}
+                      </div>
+                      </>}
+
+                      {acceptedCalendarMode !== 'month' && (
+                        <div className={`grid gap-2 ${acceptedCalendarMode === 'week' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+                          {acceptedVisibleCalendarDates.map((dateKey) => {
+                            const dayEvents = acceptedEventsByDate.get(dateKey) ?? [];
+                            const isSelected = resolvedSelectedAcceptedDate === dateKey;
+                            return (
+                              <button
+                                key={dateKey}
+                                type="button"
+                                onClick={() => handleAcceptedCalendarDateSelect(dateKey)}
+                                className={`min-h-16 rounded-md border p-3 text-left ${isSelected ? 'border-[#7A1E1E] bg-[#F9EAEA]' : 'border-slate-200 bg-white hover:border-slate-400'}`}
+                              >
+                                <span className="block text-sm font-semibold text-slate-800">
+                                  {new Date(`${dateKey}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
+                                </span>
+                                <span className="mt-1 block text-xs text-slate-500">
+                                  {dayEvents.length ? `${dayEvents.length} event${dayEvents.length === 1 ? '' : 's'}` : 'No events'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="mt-4 space-y-1 text-[11px] text-slate-500">
+                        <p>• Green dot: day with accepted engagements</p>
+                        <p>• Maroon circle: selected day</p>
+                      </div>
                     </div>
-                  )}
-                </ScrollArea>
+
+                    <Card className="border-[#E2E8F0]">
+                      <CardHeader className="pb-3">
+                        <CardTitle className="text-base text-[#7A1E1E]">
+                          {resolvedSelectedAcceptedDate
+                            ? `Schedule on ${new Date(`${resolvedSelectedAcceptedDate}T00:00:00`).toLocaleDateString()}`
+                            : 'Schedule'}
+                        </CardTitle>
+                        <CardDescription>Click a calendar day to view accepted engagements.</CardDescription>
+                      </CardHeader>
+                      <CardContent>
+                        <ScrollArea className="h-[390px] pr-3">
+                          {selectedAcceptedDateEvents.length > 0 ? (
+                            <div className="space-y-3">
+                              {selectedAcceptedDateEvents.map((engagement) => {
+                                const isPastEngagement = engagement.date < todayStart;
+                                const isFutureEngagement = engagement.date >= new Date(todayStart.getTime() + 86400000);
+
+                                return (
+                                  <div key={`${engagement.id}-${formatDateKey(engagement.date)}`} className="border rounded-lg p-3">
+                                    <div className="flex items-start justify-between gap-2">
+                                      <button
+                                        type="button"
+                                        className="font-medium text-left text-[#1A1A1A] hover:underline"
+                                        onClick={() => {
+                                          setSelectedEngagementDetails(engagement);
+                                          setShowEngagementDetailsDialog(true);
+                                        }}
+                                      >
+                                        {engagement.eventName}
+                                      </button>
+                                      <div className="flex gap-1">
+                                        <Badge className="bg-green-600">Accepted</Badge>
+                                        {isPastEngagement && <Badge variant="secondary">Past</Badge>}
+                                      </div>
+                                    </div>
+
+                                    <div className="mt-3 space-y-1 text-sm text-[#6c757d]">
+                                      <p className="flex items-center"><Clock className="w-4 h-4 mr-1" />{engagement.time}</p>
+                                      <p className="flex items-center"><MapPin className="w-4 h-4 mr-1" />{engagement.venue}</p>
+                                    </div>
+
+                                    <div className="mt-3 flex justify-end">
+                                      <Button
+                                        size="sm"
+                                        onClick={() => handleOpenAttendance(engagement)}
+                                        disabled={isFutureEngagement}
+                                        title={isFutureEngagement ? 'Attendance can only be marked on the day of the event' : undefined}
+                                        className={isFutureEngagement ? 'opacity-40 cursor-not-allowed bg-gray-400 hover:bg-gray-400' : 'bg-[#7A1E1E] hover:bg-[#5a1616]'}
+                                      >
+                                        <Users className="w-4 h-4 mr-1" />
+                                        {isPastEngagement ? 'View Attendance' : isFutureEngagement ? 'Not Yet' : 'Check Attendance'}
+                                      </Button>
+                                      {engagement.status !== 'completed' && !isFutureEngagement && (
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          onClick={() => handleMarkEngagementCompleted(engagement.id)}
+                                          className="ml-2 border-[#7A1E1E] text-[#7A1E1E] hover:bg-[#7A1E1E]/10"
+                                        >
+                                          <CheckCircle className="w-4 h-4 mr-1" />
+                                          Mark as Completed
+                                        </Button>
+                                      )}
+                                      {engagement.status === 'completed' && <Badge className="ml-2 bg-green-600">Completed</Badge>}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <div className="text-center py-10 text-muted-foreground">
+                              <Calendar className="w-10 h-10 mx-auto mb-2 opacity-50" />
+                              <p>No accepted engagements for this date</p>
+                            </div>
+                          )}
+                        </ScrollArea>
+                      </CardContent>
+                    </Card>
+                  </div>
+                )}
               </CardContent>
             </Card>
             )}
@@ -1579,9 +1516,9 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
       {activeTab === 'rehearsals' && (
         <>
           {/* Quick Stats */}
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-2 gap-4 w-full">
             <DashboardQuickStatCard
-              label="List of Rehearsals"
+              label="Total Rehearsals"
               value={rehearsals.length}
               onClick={() => setRehearsalViewTab('upcoming')}
             />
@@ -1609,7 +1546,7 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
               className={`shrink-0 whitespace-nowrap ${rehearsalViewTab === 'upcoming' ? 'bg-[#7A1E1E] text-white hover:bg-[#6A1919]' : 'border-[#E0E0E0] text-[#6C757D] hover:bg-[#F8F9FA]'}`}
             >
               <Calendar className="w-4 h-4 mr-2" />
-              List of Rehearsals ({rehearsals.length})
+              List of Rehearsals
             </Button>
           </div>
 
@@ -1727,11 +1664,36 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
           {rehearsalViewTab === 'upcoming' && (
             <Card className="border-[#e0e0e0]">
               <CardHeader>
-                <CardTitle className="text-[#7A1E1E]">List of Rehearsals</CardTitle>
-                <CardDescription>Upcoming rehearsals are shown first; past rehearsals are listed below.</CardDescription>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <CardTitle className="text-[#7A1E1E]">List of Rehearsals</CardTitle>
+                    <CardDescription>Upcoming rehearsals are shown first; past rehearsals are listed below.</CardDescription>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant={rehearsalListViewMode === 'list' ? 'default' : 'outline'}
+                      onClick={() => setRehearsalListViewMode('list')}
+                      className={rehearsalListViewMode === 'list' ? 'bg-[#7A1E1E] hover:bg-[#6A1919]' : ''}
+                    >
+                      <FileText className="w-4 h-4 mr-1" />
+                      List View
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={rehearsalListViewMode === 'calendar' ? 'default' : 'outline'}
+                      onClick={() => setRehearsalListViewMode('calendar')}
+                      className={rehearsalListViewMode === 'calendar' ? 'bg-[#7A1E1E] hover:bg-[#6A1919]' : ''}
+                    >
+                      <Calendar className="w-4 h-4 mr-1" />
+                      Calendar View
+                    </Button>
+                  </div>
+                </div>
               </CardHeader>
               <CardContent>
-                {sortedRehearsals.length > 0 ? (
+                {rehearsalListViewMode === 'list' ? (
+                sortedRehearsals.length > 0 ? (
                   <ScrollArea className="h-[500px] pr-4">
                     <div className="border rounded-lg overflow-hidden">
                       <div className="hidden md:grid grid-cols-12 gap-2 bg-[#F8F9FA] border-b px-3 py-2 text-xs font-semibold text-[#6C757D]">
@@ -1747,7 +1709,7 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
                           const isPastRehearsal = rehearsal.date < todayStart;
                           const isFutureRehearsal = rehearsal.date >= new Date(todayStart.getTime() + 86400000);
                           return (
-                          <div key={rehearsal.id} className="px-3 py-3">
+                          <div key={`${rehearsal.id}-${formatDateKey(rehearsal.date)}`} className="px-3 py-3">
                             <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
                               <div className="md:col-span-4 min-w-0">
                                 <div className="flex items-center gap-2">
@@ -1797,6 +1759,192 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
                     <Calendar className="w-12 h-12 mx-auto mb-3 opacity-50" />
                     <p>No rehearsals in the list</p>
                   </div>
+                )
+                ) : (
+                  <div className="grid grid-cols-1 xl:grid-cols-[360px_1fr] gap-4">
+                    <div className="border rounded-lg p-4 bg-[#F8FAFC]">
+                      <div className="flex items-center justify-between mb-3">
+                        <button
+                          onClick={() => moveRehearsalCalendar(-1)}
+                          className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 text-slate-500 font-bold"
+                          type="button"
+                          aria-label="Previous month"
+                        >
+                          ‹
+                        </button>
+                        <span className="text-sm font-semibold text-[#1A1A1A]">
+                          {rehearsalCalendarMode === 'month'
+                            ? new Date(rehearsalCalendarViewDate.year, rehearsalCalendarViewDate.month, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+                            : rehearsalCalendarMode === 'week'
+                              ? `${new Date(`${visibleCalendarDates[0]}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - ${new Date(`${visibleCalendarDates[6]}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`
+                              : new Date(`${resolvedSelectedRehearsalDate ?? formatDateKey(new Date())}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
+                        </span>
+                        <button
+                          onClick={() => moveRehearsalCalendar(1)}
+                          className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 text-slate-500 font-bold"
+                          type="button"
+                          aria-label="Next month"
+                        >
+                          ›
+                        </button>
+                      </div>
+
+                      <div className="mb-3 grid grid-cols-3 gap-1 rounded-md bg-white p-1" role="group" aria-label="Calendar view">
+                        {(['month', 'week', 'day'] as const).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            aria-pressed={rehearsalCalendarMode === mode}
+                            onClick={() => setRehearsalCalendarMode(mode)}
+                            className={`min-h-10 rounded px-2 text-sm capitalize ${rehearsalCalendarMode === mode ? 'bg-[#7A1E1E] text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                          >
+                            {mode}
+                          </button>
+                        ))}
+                      </div>
+
+                      {rehearsalCalendarMode === 'month' && <>
+                      <div className="grid grid-cols-7 mb-2">
+                        {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((day) => (
+                          <div key={day} className="text-center text-[10px] font-semibold text-slate-400 py-1">{day}</div>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-7 gap-y-1">
+                        {(() => {
+                          const { year, month } = rehearsalCalendarViewDate;
+                          const firstDay = new Date(year, month, 1).getDay();
+                          const startOffset = (firstDay + 6) % 7;
+                          const daysInMonth = new Date(year, month + 1, 0).getDate();
+                          const todayKey = formatDateKey(new Date());
+
+                          return (
+                            <>
+                              {Array.from({ length: startOffset }).map((_, i) => <div key={`empty-${i}`} />)}
+                              {Array.from({ length: daysInMonth }).map((_, i) => {
+                                const day = i + 1;
+                                const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                                const hasEvents = rehearsalEventsByDate.has(dateKey);
+                                const isSelected = resolvedSelectedRehearsalDate === dateKey;
+                                const isToday = dateKey === todayKey;
+
+                                return (
+                                  <div key={dateKey} className="flex flex-col items-center">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCalendarDateSelect(dateKey)}
+                                      className={`w-8 h-8 flex items-center justify-center rounded-full text-xs font-medium transition-all ${
+                                        isSelected
+                                          ? 'bg-[#7A1E1E] text-white'
+                                          : hasEvents
+                                          ? 'text-[#1A1A1A] hover:bg-white'
+                                          : 'text-slate-300 hover:bg-slate-100'
+                                      } ${isToday && !isSelected ? 'ring-1 ring-amber-400' : ''}`}
+                                      title={hasEvents ? 'Has rehearsals' : 'No rehearsals'}
+                                    >
+                                      {day}
+                                    </button>
+                                    {hasEvents && (
+                                      <div className={`w-1.5 h-1.5 rounded-full mt-0.5 ${isSelected ? 'bg-[#7A1E1E]' : 'bg-green-500'}`} />
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </>
+                          );
+                        })()}
+                      </div>
+                      </>}
+
+                      {rehearsalCalendarMode !== 'month' && (
+                        <div className={`grid gap-2 ${rehearsalCalendarMode === 'week' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+                          {visibleCalendarDates.map((dateKey) => {
+                            const dayEvents = rehearsalEventsByDate.get(dateKey) ?? [];
+                            const isSelected = resolvedSelectedRehearsalDate === dateKey;
+                            return (
+                              <button
+                                key={dateKey}
+                                type="button"
+                                onClick={() => handleCalendarDateSelect(dateKey)}
+                                className={`min-h-16 rounded-md border p-3 text-left ${isSelected ? 'border-[#7A1E1E] bg-[#F9EAEA]' : 'border-slate-200 bg-white hover:border-slate-400'}`}
+                              >
+                                <span className="block text-sm font-semibold text-slate-800">
+                                  {new Date(`${dateKey}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
+                                </span>
+                                <span className="mt-1 block text-xs text-slate-500">
+                                  {dayEvents.length ? `${dayEvents.length} rehearsal${dayEvents.length === 1 ? '' : 's'}` : 'No rehearsals'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="mt-4 space-y-1 text-[11px] text-slate-500">
+                        <p>• Green dot: day with rehearsals</p>
+                        <p>• Maroon circle: selected day</p>
+                      </div>
+                    </div>
+
+                    <Card className="border-[#E2E8F0]">
+                      <CardHeader className="pb-3">
+                        <CardTitle className="text-base text-[#7A1E1E]">
+                          {resolvedSelectedRehearsalDate
+                            ? `Rehearsals on ${new Date(`${resolvedSelectedRehearsalDate}T00:00:00`).toLocaleDateString()}`
+                            : 'Rehearsal Schedule'}
+                        </CardTitle>
+                        <CardDescription>Click a calendar day to view scheduled rehearsals.</CardDescription>
+                      </CardHeader>
+                      <CardContent>
+                        <ScrollArea className="h-[390px] pr-3">
+                          {selectedRehearsalDateEvents.length > 0 ? (
+                            <div className="space-y-3">
+                              {selectedRehearsalDateEvents.map((rehearsal) => {
+                                const isPastRehearsal = rehearsal.date < todayStart;
+                                const isFutureRehearsal = rehearsal.date >= new Date(todayStart.getTime() + 86400000);
+
+                                return (
+                                  <div key={`${rehearsal.id}-${formatDateKey(rehearsal.date)}`} className="border rounded-lg p-3">
+                                    <div className="flex items-start justify-between gap-2">
+                                      <p className="font-medium text-left text-[#1A1A1A]">{rehearsal.title}</p>
+                                      <div className="flex gap-1">
+                                        {rehearsal.attendanceMarked && <Badge className="bg-green-600">Attendance Taken</Badge>}
+                                        {isPastRehearsal && <Badge variant="secondary">Past</Badge>}
+                                      </div>
+                                    </div>
+
+                                    <div className="mt-3 space-y-1 text-sm text-[#6c757d]">
+                                      <p className="flex items-center"><Clock className="w-4 h-4 mr-1" />{rehearsal.time}</p>
+                                      <p className="flex items-center"><MapPin className="w-4 h-4 mr-1" />{rehearsal.venue}</p>
+                                      <p className="text-xs text-[#94A3B8]">{rehearsal.description || '—'}</p>
+                                    </div>
+
+                                    <div className="mt-3 flex justify-end">
+                                      <Button
+                                        size="sm"
+                                        onClick={() => handleOpenAttendance(rehearsal)}
+                                        disabled={isFutureRehearsal}
+                                        title={isFutureRehearsal ? 'Attendance can only be marked on the day of the rehearsal' : undefined}
+                                        className={isFutureRehearsal ? 'opacity-40 cursor-not-allowed bg-gray-400 hover:bg-gray-400' : 'bg-[#7A1E1E] hover:bg-[#5a1616]'}
+                                      >
+                                        <Users className="w-4 h-4 mr-1" />
+                                        {isPastRehearsal ? 'View Attendance' : isFutureRehearsal ? 'Not Yet' : 'Check Attendance'}
+                                      </Button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <div className="text-center py-10 text-muted-foreground">
+                              <Calendar className="w-10 h-10 mx-auto mb-2 opacity-50" />
+                              <p>No rehearsals for this date</p>
+                            </div>
+                          )}
+                        </ScrollArea>
+                      </CardContent>
+                    </Card>
+                  </div>
                 )}
               </CardContent>
             </Card>
@@ -1805,9 +1953,79 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
         </>
       )}
 
+      {/* Excuse Details Dialog */}
+      <Dialog open={showExcuseDetailsDialog} onOpenChange={setShowExcuseDetailsDialog}>
+        <DialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-amber-700">Excuse Details</DialogTitle>
+            <DialogDescription>Full excuse submission</DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div>
+              <p className="font-semibold text-[#1A1A1A]">{selectedExcuseDetails?.studentName || '—'}</p>
+              <p className="text-sm text-[#6c757d]">{selectedExcuseDetails?.engagementName || '—'}</p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <p className="text-xs text-[#9E9E9E]">Session Date</p>
+                <p className="text-sm text-[#3D3D3D]">
+                  {selectedExcuseDetails?.sessionDate ? selectedExcuseDetails.sessionDate.toLocaleDateString() : '—'}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[#9E9E9E]">Submitted</p>
+                <p className="text-sm text-[#3D3D3D]">
+                  {selectedExcuseDetails?.submittedAt ? selectedExcuseDetails.submittedAt.toLocaleString() : '—'}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <p className="text-xs text-[#9E9E9E] mb-1">Reason</p>
+              <p className="text-sm text-[#3D3D3D] leading-relaxed whitespace-pre-wrap break-words">
+                {selectedExcuseDetails?.reason || '—'}
+              </p>
+            </div>
+
+            {selectedExcuseDetails?.attachment && (
+              <div className="p-3 rounded bg-gray-50 border border-gray-200 flex items-center justify-between gap-2 text-sm">
+                <span className="truncate">{selectedExcuseDetails.attachment.name}</span>
+                <Button size="sm" variant="ghost" onClick={() => void openAttachment(selectedExcuseDetails.attachment)}>
+                  <Eye className="w-3 h-3 mr-1" />
+                  Preview
+                </Button>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              className="bg-green-600 hover:bg-green-700"
+              onClick={() => {
+                setShowExcuseDetailsDialog(false);
+                handleOpenExcuseReview(selectedExcuseDetails, 'approved');
+              }}
+            >
+              <CheckCircle className="w-4 h-4 mr-1" />Accept
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setShowExcuseDetailsDialog(false);
+                handleOpenExcuseReview(selectedExcuseDetails, 'rejected');
+              }}
+            >
+              <XCircle className="w-4 h-4 mr-1" />Reject
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Engagement Details Dialog */}
       <Dialog open={showEngagementDetailsDialog} onOpenChange={setShowEngagementDetailsDialog}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-2xl max-h-[calc(100dvh-2rem)] overflow-y-auto">
           {/* Dialog title (visually hidden for a11y, visible header below) */}
           <DialogHeader className="pb-0">
             <DialogTitle className="text-[#7A1E1E] text-lg font-semibold">Engagement Details</DialogTitle>
@@ -1889,15 +2107,15 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
                       <FileText className="w-4 h-4 text-[#7A1E1E] shrink-0" />
                       <span className="text-sm text-[#3D3D3D] truncate">{file.name}</span>
                     </div>
-                    {(file.url || file.path) && (
+                    {Number.isInteger(file.attachmentIndex) && (
                       <Button
                         variant="outline"
                         size="sm"
                         className="h-7 px-3 text-[#7A1E1E] border-[#7A1E1E] hover:bg-[#7A1E1E] hover:text-white shrink-0 ml-3"
                         onClick={() => openAttachment(file)}
                       >
-                        <Download className="w-3 h-3 mr-1" />
-                        Open
+                        <Eye className="w-3 h-3 mr-1" />
+                        Preview
                       </Button>
                     )}
                   </div>
@@ -1917,6 +2135,70 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
               Close
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(previewAttachment)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPreviewAttachment(null);
+            setPreviewAttachmentUrl(null);
+            setAttachmentPreviewError(null);
+          }
+        }}
+      >
+        <DialogContent className="flex h-[90vh] max-w-[95vw] flex-col overflow-hidden p-0 sm:max-w-7xl">
+          <DialogHeader className="shrink-0 border-b border-[#E0E0E0] px-6 py-4">
+            <DialogTitle className="truncate text-[#7A1E1E]">
+              {previewAttachment?.name || 'Attachment Preview'}
+            </DialogTitle>
+            <DialogDescription>Preview of the uploaded attachment.</DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 overflow-hidden bg-[#F8F9FA]">
+            {isPreviewingAttachment ? (
+              <div className="flex h-full items-center justify-center text-sm text-[#64748B]">
+                Loading attachment preview...
+              </div>
+            ) : attachmentPreviewError ? (
+              <div className="flex h-full items-center justify-center p-6 text-center text-sm text-red-700">
+                {attachmentPreviewError}
+              </div>
+            ) : previewAttachmentUrl && getAttachmentPreviewKind() === 'image' ? (
+              <div className="flex h-full items-center justify-center overflow-auto p-4">
+                <img
+                  src={previewAttachmentUrl}
+                  alt={previewAttachment?.name || 'Uploaded attachment'}
+                  className="max-h-full max-w-full object-contain"
+                />
+              </div>
+            ) : previewAttachmentUrl && getAttachmentPreviewKind() === 'pdf' ? (
+              <iframe
+                src={`${previewAttachmentUrl}#view=FitH&zoom=page-width`}
+                title={previewAttachment?.name || 'Uploaded PDF'}
+                className="h-full w-full border-0 bg-white"
+              />
+            ) : previewAttachmentUrl ? (
+              <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+                <FileText className="h-12 w-12 text-[#7A1E1E]" />
+                <p className="text-sm text-[#475569]">
+                  This file type cannot be previewed in the browser. Download it to view.
+                </p>
+                <Button onClick={downloadPreviewAttachment} className="bg-[#7A1E1E] hover:bg-[#6A1919]">
+                  <Download className="mr-2 h-4 w-4" />
+                  Download attachment
+                </Button>
+              </div>
+            ) : null}
+          </div>
+          {previewAttachmentUrl && getAttachmentPreviewKind() !== 'download' && (
+            <div className="flex shrink-0 justify-end border-t border-[#E0E0E0] px-6 py-3">
+              <Button variant="outline" onClick={downloadPreviewAttachment}>
+                <Download className="mr-2 h-4 w-4" />
+                Download
+              </Button>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 
@@ -1940,6 +2222,8 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
                 rows={4}
                 required
                 aria-required="true"
+                minLength={5}
+                maxLength={2000}
               />
             </div>
           </div>
@@ -1956,6 +2240,7 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
             </Button>
             <Button
               variant="destructive"
+              disabled={rejectReason.trim().length < 5}
               onClick={() => selectedEvent && handleRejectEngagement(selectedEvent.id)}
             >
               Confirm Rejection
@@ -1964,11 +2249,125 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
         </DialogContent>
       </Dialog>
 
+      <Dialog open={acceptTarget !== null} onOpenChange={(open) => { if (!open) setAcceptTarget(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center text-[#7A1E1E]">
+              Accept engagement?
+            </DialogTitle>
+            <DialogDescription>
+              {acceptTarget
+                ? `${acceptTarget.eventName} on ${acceptTarget.date.toLocaleDateString()} will be scheduled.`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAcceptTarget(null)}>Cancel</Button>
+            <Button
+              className="bg-green-600 hover:bg-green-700"
+              onClick={async () => {
+                const target = acceptTarget;
+                setAcceptTarget(null);
+                if (target) {
+                  await handleAcceptEngagement(target.id, target.date);
+                }
+              }}
+            >
+              Accept
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={pastAcceptTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPastAcceptTarget(null);
+            loadEngagementData();
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center text-amber-700">
+              <AlertCircle className="w-5 h-5 mr-2" />
+              Date has passed
+            </DialogTitle>
+            <DialogDescription>
+              {pastAcceptTarget
+                ? `${pastAcceptTarget.eventName} on ${pastAcceptTarget.date.toLocaleDateString()} has already passed.`
+                : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2 text-sm text-[#1A1A1A]">
+            <p>This request can no longer be accepted.</p>
+            <p>No attendance will be set up for this event, and scholars will not be expected to attend.</p>
+            <p>It is marked as rejected automatically and removed from this list.</p>
+          </div>
+          <DialogFooter>
+            <Button
+              onClick={() => {
+                setPastAcceptTarget(null);
+                loadEngagementData();
+              }}
+            >
+              Understood
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showExcuseReviewDialog} onOpenChange={setShowExcuseReviewDialog}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{excuseDecision === 'approved' ? 'Approve Excuse' : 'Reject Excuse'}</DialogTitle>
+            <DialogDescription>
+              {selectedExcuse ? `Reviewing excuse from ${selectedExcuse.studentName} for ${selectedExcuse.engagementName}.` : 'Review excuse'}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2">
+            {selectedExcuse?.reason && (
+              <div className="p-3 rounded border bg-[#F8FAFC] text-sm text-[#334155]">
+                {selectedExcuse.reason}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <Label htmlFor="excuse-review-notes">
+                {excuseDecision === 'approved' ? 'Director Notes (optional)' : 'Reason for Rejection'}
+              </Label>
+              <Textarea
+                id="excuse-review-notes"
+                value={excuseReviewNotes}
+                onChange={(e) => setExcuseReviewNotes(e.target.value)}
+                placeholder={excuseDecision === 'approved' ? 'Add optional note for the scholar' : 'Explain why the excuse is not valid'}
+                rows={4}
+              />
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowExcuseReviewDialog(false)} disabled={isReviewingExcuse}>
+              Cancel
+            </Button>
+            <Button
+              onClick={handleReviewExcuse}
+              disabled={isReviewingExcuse}
+              className={excuseDecision === 'approved' ? 'bg-green-600 hover:bg-green-700' : 'bg-red-600 hover:bg-red-700'}
+            >
+              {isReviewingExcuse ? 'Saving...' : excuseDecision === 'approved' ? 'Approve Excuse' : 'Reject Excuse'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Check Attendance Dialog - NEW (Process 7.0) */}
-      <Dialog open={showAttendanceDialog} onOpenChange={setShowAttendanceDialog}>
-        <DialogContent className="max-w-[95vw] sm:max-w-lg max-h-[90vh] flex flex-col p-0 overflow-hidden" hideCloseButton>
+      <Dialog open={showAttendanceDialog} onOpenChange={(open) => { if (!open) void closeAttendanceDialog(); }}>
+        <DialogContent className="max-w-[95vw] sm:max-w-2xl max-h-[90vh] flex flex-col p-0 overflow-hidden" hideCloseButton>
           {/* Header */}
-          <DialogHeader className="px-4 sm:px-6 py-4 border-b border-[#E0E0E0] shrink-0">
+          <DialogHeader className="px-4 sm:px-6 py-4 border-b border-[#E0E0E0] shrink-0 bg-gradient-to-r from-[#FFF7F7] to-white">
             <DialogTitle className="text-[#7A1E1E] text-base sm:text-lg">{attendanceReadOnly ? 'View Attendance' : 'Check Attendance'}</DialogTitle>
             <DialogDescription className="text-xs sm:text-sm text-[#6C757D] mt-0.5">
               {selectedEvent && ('title' in selectedEvent
@@ -1976,35 +2375,63 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
                 : `${selectedEvent.eventName} — ${selectedEvent.date.toLocaleDateString()}`
               )}
             </DialogDescription>
+            <div className="mt-3 grid grid-cols-1 gap-2">
+              <div className="rounded-md border border-[#E2E8F0] bg-white px-3 py-2">
+                <p className="text-[10px] uppercase tracking-wide text-[#94A3B8]">Last Update</p>
+                <p className="text-xs font-semibold text-[#334155]">{formatDateTimeLabel(attendanceLastSavedAt)}</p>
+              </div>
+            </div>
           </DialogHeader>
 
           {/* Scholar list */}
+          <div className="px-4 sm:px-6 pt-3">
+            <SearchField
+              value={attendanceSearch}
+              onChange={setAttendanceSearch}
+              placeholder="Search scholar name..."
+              width="100%"
+            />
+          </div>
           <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-3">
             <div className="space-y-2">
-              {attendanceList.map((member) => (
-                <div key={member.id} className="flex items-center justify-between gap-2 p-3 border border-[#E0E0E0] rounded-lg">
-                  <div className="min-w-0">
+              {currentEventAttendanceScholars.length === 0 ? (
+                <p className="py-6 text-center text-sm text-[#6C757D]">
+                  No scholars from this event&apos;s talent group are available to mark.
+                </p>
+              ) : filteredAttendanceScholars.length === 0 ? (
+                <p className="py-6 text-center text-sm text-[#6C757D]">
+                  No scholars match &quot;{attendanceSearch}&quot;.
+                </p>
+              ) : filteredAttendanceScholars.map((member) => (
+                <div key={member.id} className="flex items-center justify-between gap-2 p-3 border border-[#E2E8F0] rounded-lg bg-white shadow-sm">
+                  <div className="min-w-0 flex-1">
                     <span className="text-sm font-medium text-[#1A1A1A] truncate block">{member.name}</span>
-                    <span className="text-[11px] text-[#6C757D]">{member.memberType}</span>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5">
+                      <span className="text-[11px] text-[#6C757D]">{member.memberType}</span>
+                      <span className="text-[11px] text-[#94A3B8]">Marked: {formatDateTimeLabel(member.markedAt)}</span>
+                    </div>
                   </div>
                   {attendanceReadOnly ? (
                     <Badge
                       className={
                         member.status === 'present'
-                          ? 'bg-green-600 text-white'
+                          ? 'bg-green-600 text-white border border-green-700'
                           : member.status === 'excused'
-                          ? 'bg-yellow-500 text-white'
-                          : 'bg-red-600 text-white'
+                          ? 'bg-yellow-500 text-white border border-yellow-600'
+                          : member.status === 'absent'
+                          ? 'bg-red-600 text-white border border-red-700'
+                          : 'bg-gray-200 text-gray-700 border border-gray-300'
                       }
                     >
-                      {member.status === 'present' ? 'Present' : member.status === 'excused' ? 'Excused' : 'Absent'}
+                      {member.status === 'present' ? 'Present' : member.status === 'excused' ? 'Excused' : member.status === 'absent' ? 'Absent' : 'Not marked'}
                     </Badge>
                   ) : (
-                    <div className="flex gap-1 shrink-0">
+                    <div className="flex gap-1 shrink-0 bg-[#F8FAFC] border border-[#E2E8F0] rounded-md p-1">
                       <Button
                         size="sm"
+                        disabled={attendanceSavingIds.includes(String(member.id))}
                         variant={member.status === 'present' ? 'default' : 'outline'}
-                        onClick={() => handleMarkAttendance(member.id, 'present')}
+                        onClick={() => handleMarkAttendance(member, 'present')}
                         className={`px-2 sm:px-3 text-xs ${member.status === 'present' ? 'bg-green-600 hover:bg-green-700 text-white' : 'border-green-600 text-green-700 hover:bg-green-50'}`}
                       >
                         <CheckCircle className="w-3.5 h-3.5 sm:mr-1" />
@@ -2012,8 +2439,9 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
                       </Button>
                       <Button
                         size="sm"
+                        disabled={attendanceSavingIds.includes(String(member.id))}
                         variant={member.status === 'absent' ? 'default' : 'outline'}
-                        onClick={() => handleMarkAttendance(member.id, 'absent')}
+                        onClick={() => handleMarkAttendance(member, 'absent')}
                         className={`px-2 sm:px-3 text-xs ${member.status === 'absent' ? 'bg-red-600 hover:bg-red-700 text-white' : 'border-red-400 text-red-600 hover:bg-red-50'}`}
                       >
                         <XCircle className="w-3.5 h-3.5 sm:mr-1" />
@@ -2021,8 +2449,9 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
                       </Button>
                       <Button
                         size="sm"
+                        disabled
+                        title="Excused is set automatically when an excuse request is approved"
                         variant={member.status === 'excused' ? 'default' : 'outline'}
-                        onClick={() => handleMarkAttendance(member.id, 'excused')}
                         className={`px-2 sm:px-3 text-xs ${member.status === 'excused' ? 'bg-yellow-500 hover:bg-yellow-600 text-white' : 'border-yellow-400 text-yellow-600 hover:bg-yellow-50'}`}
                       >
                         <span className="hidden sm:inline">Excused</span>
@@ -2036,26 +2465,24 @@ export function DirectorEngagementRehearsalView({ talentGroup }: DirectorEngagem
           </div>
 
           {/* Footer */}
-          <div className="px-4 sm:px-6 py-4 border-t border-[#E0E0E0] shrink-0 flex gap-2 justify-end">
+          <div className="px-4 sm:px-6 py-4 border-t border-[#E0E0E0] shrink-0 flex flex-wrap gap-2 justify-end">
+            {selectedEvent && !('title' in selectedEvent) && selectedEvent.status !== 'completed' && selectedEvent.date < new Date(new Date().setHours(0, 0, 0, 0) + 86400000) && (
+              <Button
+                variant="outline"
+                className="border-[#7A1E1E] text-[#7A1E1E] hover:bg-[#7A1E1E]/10"
+                onClick={() => void handleMarkEngagementCompleted(String(selectedEvent.id))}
+              >
+                <CheckCircle className="w-4 h-4 mr-2" />
+                Mark as Completed
+              </Button>
+            )}
             <Button
               variant="outline"
               className="border-[#E0E0E0] text-[#6C757D] hover:bg-gray-50"
-              onClick={() => {
-                setShowAttendanceDialog(false);
-                setSelectedEvent(null);
-                setAttendanceReadOnly(false);
-              }}
+              onClick={closeAttendanceDialog}
             >
-              {attendanceReadOnly ? 'Close' : 'Cancel'}
+              {attendanceReadOnly ? 'Close' : 'Done'}
             </Button>
-            {!attendanceReadOnly && (
-              <Button
-                onClick={handleSaveAttendance}
-                className="bg-[#7A1E1E] hover:bg-[#6A1919] text-white"
-              >
-                Save Attendance
-              </Button>
-            )}
           </div>
         </DialogContent>
       </Dialog>
