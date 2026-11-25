@@ -1530,7 +1530,7 @@ export function DirectorEngagementRehearsalView({
       {activeTab === 'rehearsals' && (
         <>
           {/* Quick Stats */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-4xl">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-xl">
             <DashboardQuickStatCard
               label="Total Rehearsals"
               value={rehearsals.length}
