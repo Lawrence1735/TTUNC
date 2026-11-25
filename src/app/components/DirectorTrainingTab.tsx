@@ -552,7 +552,7 @@ export function DirectorTrainingTab({
   return (
           <TabsContent value="training" id="tab-panel-training" role="tabpanel" aria-label="Training" className="space-y-6">
             {/* Quick Stats */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full max-w-4xl">
               <DashboardQuickStatCard
                 label="Active Trainees"
                 value={quickStats.activeTrainees}
