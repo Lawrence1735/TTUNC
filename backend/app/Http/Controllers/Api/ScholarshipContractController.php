@@ -17,6 +17,7 @@ use App\Services\ScheduleConflictService;
 use App\Services\ScholarshipRenewalEligibility;
 use App\Services\SemesterService;
 use App\Services\WorkflowTransitionService;
+use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -362,8 +363,37 @@ final class ScholarshipContractController extends Controller
      */
     private function markReadyIfRecorded(ScholarshipContract $contract): void
     {
+        $attributes = $this->readyAttributesIfRecorded($contract);
+        if ($attributes !== null) {
+            $contract->forceFill($attributes)->save();
+        }
+    }
+
+    /** Scheduled entry point: persists READY for contracts whose grades and attendance are already final. */
+    public function markReadyContracts(): int
+    {
+        $marked = 0;
+
+        ScholarshipContract::query()
+            ->whereIn('status', [ScholarshipContract::STATUS_GRADES_REQUESTED, ScholarshipContract::STATUS_NOT_ELIGIBLE])
+            ->chunkById(100, function ($contracts) use (&$marked): void {
+                foreach ($contracts as $contract) {
+                    $previousStatus = $contract->status;
+                    $this->markReadyIfRecorded($contract);
+                    if ($contract->status !== $previousStatus) {
+                        $marked++;
+                    }
+                }
+            });
+
+        return $marked;
+    }
+
+    /** @return array{status: string, eligibility_reason: string}|null */
+    private function readyAttributesIfRecorded(ScholarshipContract $contract): ?array
+    {
         if (! in_array($contract->status, [ScholarshipContract::STATUS_GRADES_REQUESTED, ScholarshipContract::STATUS_NOT_ELIGIBLE], true)) {
-            return;
+            return null;
         }
 
         $record = AcademicRecord::query()
@@ -372,13 +402,13 @@ final class ScholarshipContractController extends Controller
             ->where('year', $contract->year)
             ->first();
         if ($record === null || ScholarshipRenewalEligibility::schedulingBlockReason($record) !== null) {
-            return;
+            return null;
         }
 
-        $contract->forceFill([
+        return [
             'status' => ScholarshipContract::STATUS_READY,
             'eligibility_reason' => ScholarshipRenewalEligibility::assess($record)['reason'],
-        ])->save();
+        ];
     }
 
     /** Director cancels a scheduled evaluation. The scholar is back to waiting for the schedule. */
@@ -702,11 +732,22 @@ final class ScholarshipContractController extends Controller
             'signature' => ['required', 'file', 'mimes:png,jpg,jpeg', 'max:2048'],
         ]);
 
-        $this->saveSignature($contract, $data['signature'], 'approver_signature_path', [
-            'status' => ScholarshipContract::STATUS_COMPLETED,
-            'approved_by' => (int) $request->user()->id,
-            'approved_at' => Carbon::now(),
-        ]);
+        try {
+            DB::transaction(function () use ($contract, $request, $data): void {
+                $current = ScholarshipContract::query()->whereKey($contract->getKey())->lockForUpdate()->firstOrFail();
+                if ($current->status !== ScholarshipContract::STATUS_PENDING_APPROVAL) {
+                    throw new DomainException('This form is not waiting for SSFGO approval.');
+                }
+
+                $this->saveSignature($contract, $data['signature'], 'approver_signature_path', [
+                    'status' => ScholarshipContract::STATUS_COMPLETED,
+                    'approved_by' => (int) $request->user()->id,
+                    'approved_at' => Carbon::now(),
+                ]);
+            });
+        } catch (DomainException $exception) {
+            return response()->json(['message' => $exception->getMessage()], Response::HTTP_CONFLICT);
+        }
 
         $this->notifications->notifyUser(
             (int) $contract->user_id,
@@ -726,7 +767,12 @@ final class ScholarshipContractController extends Controller
             ->first();
 
         if ($promotion !== null) {
-            $this->workflowTransitions->acceptPromotion($promotion);
+            try {
+                $this->workflowTransitions->acceptPromotion($promotion);
+            } catch (DomainException) {
+                // Another request already accepted this promotion and sent its notification.
+                return response()->json(['data' => $this->loadContract($contract)]);
+            }
 
             $this->notifications->notifyUser(
                 (int) $promotion->user_id,
@@ -935,7 +981,11 @@ final class ScholarshipContractController extends Controller
             ->mapWithKeys(fn (AcademicRecord $record): array => [$record->user_id . '|' . $record->semester . '|' . $record->year => true]);
 
         return $contracts->each(function (ScholarshipContract $contract) use ($recordKeys): void {
-            $this->markReadyIfRecorded($contract);
+            // Presentation only: GET must not persist READY. The scheduled command and write endpoints save it.
+            $attributes = $this->readyAttributesIfRecorded($contract);
+            if ($attributes !== null) {
+                $contract->forceFill($attributes);
+            }
             $contract->setAttribute(
                 'has_grades',
                 $recordKeys->has($contract->user_id . '|' . $contract->semester . '|' . $contract->year),

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\EngagementController;
+use App\Http\Controllers\Api\ScholarshipContractController;
 use App\Models\Document;
 use App\Models\Engagement;
 use App\Models\EngagementExcuse;
@@ -351,3 +352,13 @@ Artisan::command('engagements:expire-pending', function (): int {
 })->purpose('Reject engagement requests and excuses whose date has passed without a decision');
 
 Schedule::command('engagements:expire-pending')->hourly();
+
+Artisan::command('scholarship:mark-ready-contracts', function (): int {
+    $marked = app(ScholarshipContractController::class)->markReadyContracts();
+
+    $this->info("Marked {$marked} scholarship contract(s) ready for evaluation.");
+
+    return self::SUCCESS;
+})->purpose('Persist ready-for-evaluation status for scholarship contracts whose grades and attendance are final');
+
+Schedule::command('scholarship:mark-ready-contracts')->hourly();

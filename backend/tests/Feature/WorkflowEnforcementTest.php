@@ -10,6 +10,7 @@ use App\Models\AcademicRecord;
 use App\Models\AttendanceRecord;
 use App\Models\Evaluation;
 use App\Models\EvaluationRevision;
+use App\Models\Scholarship;
 use App\Models\ScholarshipContract;
 use App\Models\ScholarshipRenewalReport;
 use App\Models\ScholarshipGradeRequest;
@@ -19,6 +20,8 @@ use App\Services\AccountDeactivationService;
 use App\Services\ScholarshipRenewalAttendance;
 use App\Services\ScholarshipRenewalEligibility;
 use App\Services\SemesterService;
+use App\Services\WorkflowTransitionService;
+use DomainException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
@@ -1895,6 +1898,38 @@ final class WorkflowEnforcementTest extends TestCase
         $this->patchJson("/api/v1/scholarship/promotions/{$scholarshipId}/approve")
             ->assertOk()
             ->assertJsonPath('data.status', 'approved');
+    }
+
+    public function test_promotion_cannot_be_accepted_twice_from_concurrent_requests(): void
+    {
+        $traineeUser = User::factory()->create(['role' => 'trainee', 'talent_group' => 'marching-band']);
+        $trainee = Trainee::query()->create([
+            'user_id' => $traineeUser->id,
+            'status' => 'active',
+            'current_status' => 'active',
+        ]);
+        Evaluation::query()->create([
+            'trainee_id' => $trainee->id,
+            'evaluation_type' => 'trainee_final',
+            'rating' => 82,
+            'recommendation' => 'continue',
+            'evaluation_date' => Carbon::today()->toDateString(),
+        ]);
+        $this->preparePromotionRequirements($trainee);
+        $admin = User::factory()->create(['role' => 'ssfgo', 'talent_group' => 'marching-band']);
+        Sanctum::actingAs($admin);
+        $this->postJson("/api/v1/training/trainees/{$trainee->id}/promote", [])->assertOk();
+        $scholarshipId = (int) DB::table('scholarships')->where('user_id', $traineeUser->id)->value('id');
+        $this->setPromotionContractStatus($scholarshipId, 'completed');
+
+        // Two requests that both loaded the scholarship before either one accepted it.
+        $firstRequest = Scholarship::query()->findOrFail($scholarshipId);
+        $secondRequest = Scholarship::query()->findOrFail($scholarshipId);
+        $transitions = app(WorkflowTransitionService::class);
+        $transitions->acceptPromotion($firstRequest);
+
+        $this->expectException(DomainException::class);
+        $transitions->acceptPromotion($secondRequest);
     }
 
     public function test_draft_final_evaluation_cannot_promote_trainee(): void

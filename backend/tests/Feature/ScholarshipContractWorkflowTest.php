@@ -583,6 +583,28 @@ final class ScholarshipContractWorkflowTest extends TestCase
             ->assertJsonFragment(['id' => $contract->id, 'status' => ScholarshipContract::STATUS_READY, 'has_grades' => true]);
     }
 
+    public function test_listing_contracts_does_not_persist_ready_status_and_the_scheduled_command_does(): void
+    {
+        $director = $this->makeUser('director', 'marching-band');
+        $scholar = $this->makeUser('scholar', 'marching-band');
+        $this->seedRecord($scholar, ['Math' => '2.0'], 2.0);
+        $contract = ScholarshipContract::query()->create([
+            'user_id' => $scholar->id,
+            'semester' => '1st Semester',
+            'year' => 2026,
+            'status' => ScholarshipContract::STATUS_GRADES_REQUESTED,
+        ]);
+
+        Sanctum::actingAs($director);
+        $this->getJson('/api/v1/scholarship/contracts')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $contract->id, 'status' => ScholarshipContract::STATUS_READY]);
+        $this->assertDatabaseHas($contract->getTable(), ['id' => $contract->id, 'status' => ScholarshipContract::STATUS_GRADES_REQUESTED]);
+
+        $this->artisan('scholarship:mark-ready-contracts')->assertSuccessful();
+        $this->assertDatabaseHas($contract->getTable(), ['id' => $contract->id, 'status' => ScholarshipContract::STATUS_READY]);
+    }
+
     public function test_scheduled_evaluation_is_flagged_overdue_once_its_slot_has_passed(): void
     {
         $director = $this->makeUser('director', 'marching-band');

@@ -13,6 +13,7 @@ use App\Models\Trainee;
 use App\Models\User;
 use App\Services\NotificationService;
 use App\Services\WorkflowTransitionService;
+use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -131,7 +132,11 @@ final class ScholarshipController extends Controller
             return response()->json(['message' => 'The promotion scholarship contract must be completed before it can be accepted.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        $this->workflowTransitions->acceptPromotion($scholarship);
+        try {
+            $this->workflowTransitions->acceptPromotion($scholarship);
+        } catch (DomainException $exception) {
+            return response()->json(['message' => $exception->getMessage()], Response::HTTP_CONFLICT);
+        }
 
         $this->notifications->notifyUser(
             (int) $scholarship->user_id,

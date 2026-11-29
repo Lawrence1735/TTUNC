@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\Schema;
 final class WorkflowTransitionService
 {
     private const TRAINING_CHAPTER_COUNT = 30;
-    private const MINIMUM_TRAINING_ATTENDANCE = 0.75;
+    private const MINIMUM_TRAINING_ATTENDANCE = ScholarshipRenewalAttendance::MINIMUM_ATTENDANCE_PERCENT / 100;
 
     /**
      * Approve an application and guarantee a single trainee record per application/user.
@@ -169,8 +169,7 @@ final class WorkflowTransitionService
             $evaluation = Evaluation::query()
                 ->where('trainee_id', (int) $lockedTrainee->id)
                 ->where('evaluation_type', 'trainee_final')
-                ->where('recommendation', 'continue')
-                ->where('rating', '>=', 75)
+                ->where('rating', '>=', ScholarshipRenewalEligibility::PASSING_SCORE)
                 ->where(function ($query): void {
                     $query->whereNull('status')
                         ->orWhereRaw('LOWER(status) <> ?', ['draft']);
@@ -282,6 +281,11 @@ final class WorkflowTransitionService
         }
 
         DB::transaction(function () use ($scholarship, $trainee, $user): void {
+            $current = Scholarship::query()->whereKey($scholarship->getKey())->lockForUpdate()->firstOrFail();
+            if ($current->status === 'approved') {
+                throw new DomainException('This promotion scholarship is already approved.');
+            }
+
             $this->activateTraineeAsScholar($trainee, $user);
 
             $scholarship->forceFill([
@@ -310,8 +314,7 @@ final class WorkflowTransitionService
 
         $passedChapters = Evaluation::query()
             ->where('trainee_id', (int) $trainee->id)
-            ->where('evaluation_type', 'chapter')
-            ->where('rating', '>=', 75)
+            ->where('rating', '>=', ScholarshipRenewalEligibility::PASSING_SCORE)
             ->where(function ($query): void {
                 $query->whereNull('status')
                     ->orWhereRaw('LOWER(status) <> ?', ['draft']);
@@ -337,7 +340,7 @@ final class WorkflowTransitionService
             $attendanceCount === 0
             || ($presentCount / $attendanceCount) < self::MINIMUM_TRAINING_ATTENDANCE
         ) {
-            throw new DomainException('Promotion requires at least 75% training attendance. Every three excused sessions count as one absence, and no-practice sessions are excluded.');
+            throw new DomainException('Promotion requires at least '.(int) ScholarshipRenewalAttendance::MINIMUM_ATTENDANCE_PERCENT.'% training attendance. Every three excused sessions count as one absence, and no-practice sessions are excluded.');
         }
     }
 

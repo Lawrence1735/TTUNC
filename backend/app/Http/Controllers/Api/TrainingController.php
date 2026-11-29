@@ -37,7 +37,8 @@ final class TrainingController extends Controller
 
     private const MAX_EVALUATION_ATTEMPTS = 3;
     private const MAX_SCHOLAR_RENEWAL_ATTEMPTS = 3;
-    private const PASSING_SCORE_PERCENT = 75;
+    private const PASSING_SCORE_PERCENT = ScholarshipRenewalEligibility::PASSING_SCORE;
+    private const WAITLIST_SCORE_PERCENT = 60;
     private const MAX_TRAINING_CHAPTERS = 30;
     private const SECTION_A_ITEMS = 5;
     private const SECTION_B_ITEMS = 7;
@@ -1260,8 +1261,8 @@ final class TrainingController extends Controller
 
         $valid = match ($normalizedRecommendation) {
             'continue', 'probation' => $rating >= self::PASSING_SCORE_PERCENT,
-            'waitlisted' => $rating >= 60 && $rating < self::PASSING_SCORE_PERCENT,
-            'discontinue' => $rating < 60,
+            'waitlisted' => $rating >= self::WAITLIST_SCORE_PERCENT && $rating < self::PASSING_SCORE_PERCENT,
+            'discontinue' => $rating < self::WAITLIST_SCORE_PERCENT,
             default => false,
         };
 
@@ -1375,7 +1376,7 @@ final class TrainingController extends Controller
             ->where('evaluation_type', 'scholar_renewal')
             ->where('semester', (string) $semester)
             ->where('academic_year', (string) $academicYear)
-            ->where('rating', '>=', 75)
+            ->where('rating', '>=', self::PASSING_SCORE_PERCENT)
             ->when($exceptEvaluationId !== null, fn ($query) => $query->whereKeyNot($exceptEvaluationId))
             ->exists();
         if ($alreadyPassed) {

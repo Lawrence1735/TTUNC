@@ -24,7 +24,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 final class ScholarshipRenewalReportController extends Controller
 {
-    private const PASSING_SCORE_PERCENT = 75;
+    private const PASSING_SCORE_PERCENT = ScholarshipRenewalEligibility::PASSING_SCORE;
 
     public function __construct(
         private NotificationService $notifications,
