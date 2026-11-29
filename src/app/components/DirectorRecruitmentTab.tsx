@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api as apiClient } from "../services/api";
+import { AuthorizedPhoto } from "./AuthorizedPhoto";
 import { DashboardQuickStatCard } from "./ui/DashboardQuickStatCard";
 import { applicationClient } from "../../api/applicationClient";
 import trainingClient from "../../api/trainingClient";
@@ -743,7 +744,6 @@ function ProfileModal({ app, onClose }: { app: any; onClose: () => void }) {
   const guardianPhone   = app.guardian_phone ?? app.guardianPhone ?? personalInfo.guardianContactNo ?? personalInfo.guardian_phone ?? "—";
   const guardianRel     = app.guardian_relationship ?? app.guardianRelationship ?? personalInfo.guardianRelationship ?? personalInfo.guardian_relationship ?? "—";
   const photoPath       = app.photo_path ?? null;
-  const photoUrl        = photoPath ? `${import.meta.env.VITE_API_URL ?? 'http://localhost:8000'}/storage/${photoPath}` : null;
 
   const safeBirthdate = (() => {
     if (!birthdate || birthdate === '—') return null;
@@ -785,10 +785,12 @@ function ProfileModal({ app, onClose }: { app: any; onClose: () => void }) {
           <div className="space-y-6 pb-4">
             <div className="flex items-center gap-4 pb-4 border-b border-[#E0E0E0]">
               <div className="w-28 h-28 rounded-lg bg-[#7A1E1E]/10 border-2 border-[#7A1E1E]/30 flex items-center justify-center flex-shrink-0 overflow-hidden">
-                {photoUrl
-                  ? <img src={photoUrl} alt="Applicant photo" className="w-full h-full object-cover" />
-                  : <User className="w-12 h-12 text-[#7A1E1E]" />
-                }
+                <AuthorizedPhoto
+                  path={photoPath}
+                  alt="Applicant photo"
+                  className="w-full h-full object-cover"
+                  fallback={<User className="w-12 h-12 text-[#7A1E1E]" />}
+                />
               </div>
               <div className="min-w-0 flex-1">
                 <h3 className="text-[#1A1A1A] text-[18px] font-bold truncate">{name}</h3>
@@ -1574,11 +1576,14 @@ export function DirectorRecruitmentTab({
       await fetchData();
     } catch (err: any) {
       const normalizedError = normalizeApiError(err);
+      const logDetails = import.meta.env.PROD
+        ? { message: normalizedError.message, status: normalizedError.status }
+        : err;
 
       // Handle validation errors (422)
-      console.error('Approve request failed. Full error object:', err);
+      console.error('Approve request failed.', logDetails);
       if (normalizedError.status === 422) {
-        console.error('422 Response data:', normalizedError.data);
+        if (!import.meta.env.PROD) console.error('422 Response data:', normalizedError.data);
         const validationText = formatValidationErrors(normalizedError.errors);
 
         if (validationText) {
@@ -1593,7 +1598,7 @@ export function DirectorRecruitmentTab({
         }
       } else {
         // Handle other errors
-        console.error('Approve error:', err);
+        console.error('Approve error:', logDetails);
         toast.error(normalizedError.message || 'Failed to approve application');
       }
     } finally {
@@ -1650,11 +1655,14 @@ export function DirectorRecruitmentTab({
       await fetchData();
     } catch (err: any) {
       const normalizedError = normalizeApiError(err);
+      const logDetails = import.meta.env.PROD
+        ? { message: normalizedError.message, status: normalizedError.status }
+        : err;
 
       // Handle validation errors (422)
-      console.error('Reject request failed. Full error object:', err);
+      console.error('Reject request failed.', logDetails);
       if (normalizedError.status === 422) {
-        console.error('422 Response data:', normalizedError.data);
+        if (!import.meta.env.PROD) console.error('422 Response data:', normalizedError.data);
         const validationText = formatValidationErrors(normalizedError.errors);
 
         if (validationText) {
@@ -1669,7 +1677,7 @@ export function DirectorRecruitmentTab({
         }
       } else {
         // Handle other errors
-        console.error('Reject error:', err);
+        console.error('Reject error:', logDetails);
         toast.error(normalizedError.message || 'Failed to reject application');
       }
     } finally {

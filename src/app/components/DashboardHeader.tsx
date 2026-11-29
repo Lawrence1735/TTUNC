@@ -50,11 +50,7 @@ function DashboardHeaderComponent({
     || '';
   const rawPhoto = userRecord.photo_url ?? userRecord.photoUrl ?? userRecord.photo_path ?? userRecord.avatar_url ?? userRecord.avatar;
   const photoPath = typeof rawPhoto === 'string' ? rawPhoto.trim() : '';
-  const photoSrc = photoPath
-    ? (photoPath.startsWith('http://') || photoPath.startsWith('https://')
-      ? photoPath
-      : `${import.meta.env.VITE_API_URL ?? 'http://localhost:8000'}/storage/${photoPath.replace(/^\/+/, '')}`)
-    : null;
+  const photoSrc = photoPath.startsWith('http://') || photoPath.startsWith('https://') ? photoPath : null;
   const nameParts = String(user.name || '').trim().split(/\s+/).filter(Boolean);
   const fallbackInitials = nameParts.slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('') || 'U';
   const secondaryDefaultLabel = normalizedTalentGroup

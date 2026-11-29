@@ -3,6 +3,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Button } from './ui/button';
 import { ScrollArea } from './ui/scroll-area';
 import { User, X } from './ui/icons';
+import { AuthorizedPhoto } from './AuthorizedPhoto';
 import { User as UserType, Application } from '../App';
 
 interface AttendanceRecord {
@@ -124,9 +125,6 @@ export function TraineeDetailsDialog({
     ?? p.guardianRelationship
     ?? '—';
   const photoPath = traineeApplication?.photo_path ?? (traineeApplication as any)?.photoPath ?? null;
-  const photoUrl = photoPath
-    ? `${import.meta.env.VITE_API_URL ?? 'http://localhost:8000'}/storage/${photoPath}`
-    : null;
   const assignedInstrument = traineeInstruments[trainee.id!] || trainee.assignedInstrument || trainee.assignedVoice || 'Not Assigned';
   const assignedVoice = traineeVoices[trainee.id!]
     || trainee.assignedVoice
@@ -160,10 +158,12 @@ export function TraineeDetailsDialog({
           <div className="space-y-6 pb-4">
             <div className="flex items-center gap-4 pb-4 border-b border-[#E0E0E0]">
               <div className="w-16 h-16 rounded-lg bg-[#7A1E1E]/10 border-2 border-[#7A1E1E]/30 flex items-center justify-center flex-shrink-0 overflow-hidden">
-                {photoUrl
-                  ? <img src={photoUrl} alt="Trainee photo" className="w-full h-full object-cover" />
-                  : <User className="w-8 h-8 text-[#7A1E1E]" />
-                }
+                <AuthorizedPhoto
+                  path={photoPath}
+                  alt="Trainee photo"
+                  className="w-full h-full object-cover"
+                  fallback={<User className="w-8 h-8 text-[#7A1E1E]" />}
+                />
               </div>
               <div className="min-w-0 flex-1">
                 <h3 className="text-[#1A1A1A] text-[18px] font-bold truncate">{name}</h3>

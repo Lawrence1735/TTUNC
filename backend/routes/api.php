@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\AcademicRecordController;
 use App\Http\Controllers\Api\AcademicTermController;
 use App\Http\Controllers\Api\DashboardSummaryController;
 use App\Http\Controllers\Api\DocumentController;
+use App\Http\Controllers\Api\PhotoController;
 use App\Http\Controllers\Api\EngagementController;
 use App\Http\Controllers\Api\ScheduleConflictController;
 use App\Http\Controllers\Api\LocationController;
@@ -32,6 +33,9 @@ Route::prefix('v1')->group(function (): void {
     // Public application submission (no auth required, rate limited)
     Route::post('/applications', [RecruitmentController::class, 'store'])->middleware('throttle:10,1');
 
+    // Photos are loaded by <img> tags, which cannot send the bearer token; access is granted by the signed URL.
+    Route::get('/photos/view', [PhotoController::class, 'show'])->middleware('signed')->name('photos.show');
+
     // ── Authenticated routes ───────────────────────────────────────────────────────
     Route::middleware(['auth:sanctum', 'member-access'])->group(function (): void {
         // Auth
@@ -40,6 +44,7 @@ Route::prefix('v1')->group(function (): void {
         Route::post('/auth/change-password', [AuthController::class, 'changePassword'])->name('auth.change-password');
         Route::post('/auth/confirm-password', [AuthController::class, 'confirmPassword']);
         Route::get('/me', [AuthController::class, 'me'])->name('me');
+        Route::get('/photos/sign', [PhotoController::class, 'sign'])->middleware('throttle:60,1');
         Route::patch('/me', [AuthController::class, 'updateMe'])->name('me.update');
         Route::patch('/me/talent-group', [AuthController::class, 'switchTalentGroup'])
             ->middleware('role:director');

@@ -455,6 +455,18 @@ final class AuthAndNotificationFlowTest extends TestCase
             ->assertJsonMissing(['id' => $legacyTrainingEvaluation->id]);
     }
 
+    public function test_forgot_password_refuses_to_build_reset_links_in_production_without_frontend_url(): void
+    {
+        config(['app.frontend_url' => null]);
+        app()->detectEnvironment(fn (): string => 'production');
+        $this->withoutExceptionHandling();
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('FRONTEND_URL must be configured');
+
+        $this->postJson('/api/v1/auth/forgot-password', ['email' => 'user@example.com']);
+    }
+
     public function test_login_and_me_return_expected_profile_fields(): void
     {
         $password = 'Secret123!';

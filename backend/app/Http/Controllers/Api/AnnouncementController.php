@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Concerns\ResolvesTalentGroup;
 use App\Http\Controllers\Controller;
 use App\Models\Announcement;
+use App\Models\User;
 use App\Services\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -75,6 +76,12 @@ final class AnnouncementController extends Controller
 
     public function update(Request $request, Announcement $announcement): JsonResponse
     {
+        $actor = $request->user();
+
+        if ($actor->role === 'director') {
+            $this->abortUnlessDirectorOwns($actor, $announcement);
+        }
+
         $data = $request->validate([
             'category'     => ['sometimes', 'string', 'max:60'],
             'date'         => ['sometimes', 'date'],
@@ -84,8 +91,9 @@ final class AnnouncementController extends Controller
             'talent_group' => ['sometimes', 'nullable', 'string', 'max:60'],
         ]);
 
-        if ($request->user()->role === 'director') {
-            $data['talent_group'] = $request->user()->talent_group;
+        if ($actor->role === 'director' && array_key_exists('talent_group', $data)
+            && $data['talent_group'] !== $this->directorTalentGroup($actor)) {
+            abort(403, 'Directors cannot move announcements to another talent group.');
         }
 
         $announcement->update($data);
@@ -106,10 +114,22 @@ final class AnnouncementController extends Controller
         return response()->json(['data' => $fresh]);
     }
 
-    public function destroy(Announcement $announcement): JsonResponse
+    public function destroy(Request $request, Announcement $announcement): JsonResponse
     {
+        if ($request->user()->role === 'director') {
+            $this->abortUnlessDirectorOwns($request->user(), $announcement);
+        }
+
         $announcement->delete();
 
         return response()->json(['message' => 'Announcement deleted.']);
+    }
+
+    /** Directors may only touch announcements in their own talent group; global (null) ones are off-limits. */
+    private function abortUnlessDirectorOwns(User $actor, Announcement $announcement): void
+    {
+        $group = $this->directorTalentGroup($actor);
+
+        abort_unless($announcement->talent_group !== null && $announcement->talent_group === $group, 403, 'You can only manage announcements for your talent group.');
     }
 }

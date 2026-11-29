@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Models\Announcement;
 use App\Models\Application;
 use App\Models\AcademicRecord;
 use App\Models\AttendanceRecord;
@@ -93,6 +94,20 @@ final class WorkflowEnforcementTest extends TestCase
             });
         }
 
+        if (! Schema::hasTable('announcements')) {
+            Schema::create('announcements', function (Blueprint $table): void {
+                $table->id();
+                $table->string('category', 60);
+                $table->string('icon', 60)->nullable();
+                $table->date('date');
+                $table->string('title');
+                $table->text('description');
+                $table->string('talent_group', 60)->nullable();
+                $table->unsignedBigInteger('created_by')->nullable();
+                $table->timestamps();
+            });
+        }
+
         if (! Schema::hasTable('applications')) {
             Schema::create('applications', function (Blueprint $table): void {
                 $table->id();
@@ -134,6 +149,12 @@ final class WorkflowEnforcementTest extends TestCase
                 $table->timestamp('email_sent_at')->nullable();
             }
         });
+
+        if (! Schema::hasColumn('applications', 'photo_path')) {
+            Schema::table('applications', function (Blueprint $table): void {
+                $table->string('photo_path')->nullable();
+            });
+        }
 
         if (! Schema::hasTable('password_reset_tokens')) {
             Schema::create('password_reset_tokens', function (Blueprint $table): void {
@@ -970,6 +991,33 @@ final class WorkflowEnforcementTest extends TestCase
             'interview_id' => $interviewId,
             'outcome_notes' => 'First pass.',
         ]);
+    }
+
+    public function test_director_can_only_update_or_delete_announcements_in_their_own_group(): void
+    {
+        $director = User::factory()->create(['role' => 'director', 'talent_group' => 'marching-band']);
+        $makeAnnouncement = fn (?string $group) => Announcement::create([
+            'category' => 'general',
+            'date' => Carbon::today()->toDateString(),
+            'title' => 'Notice',
+            'description' => 'Body',
+            'talent_group' => $group,
+            'created_by' => $director->id,
+        ]);
+        $own = $makeAnnouncement('marching-band');
+        $otherGroup = $makeAnnouncement('dance-club');
+        $global = $makeAnnouncement(null);
+
+        Sanctum::actingAs($director);
+
+        $this->patchJson('/api/v1/announcements/' . $global->id, ['title' => 'Hijacked'])->assertForbidden();
+        $this->patchJson('/api/v1/announcements/' . $otherGroup->id, ['title' => 'Hijacked'])->assertForbidden();
+        $this->patchJson('/api/v1/announcements/' . $own->id, ['talent_group' => 'dance-club'])->assertForbidden();
+        $this->deleteJson('/api/v1/announcements/' . $global->id)->assertForbidden();
+        $this->deleteJson('/api/v1/announcements/' . $otherGroup->id)->assertForbidden();
+
+        $this->patchJson('/api/v1/announcements/' . $own->id, ['title' => 'Updated'])->assertOk();
+        $this->deleteJson('/api/v1/announcements/' . $own->id)->assertOk();
     }
 
     private function createPastInterview(int $applicationId, int $reviewerId): void
@@ -2164,7 +2212,7 @@ final class WorkflowEnforcementTest extends TestCase
                 'trainee_id' => $trainee->id,
                 'rating' => $score,
                 'scholarship_percentage' => 50,
-                'recommendation' => 'continue',
+                'recommendation' => $score < 75 ? 'waitlisted' : 'continue',
                 'evaluation_date' => Carbon::today()->toDateString(),
                 'evaluation_type' => 'trainee_final',
             ])->assertCreated()
@@ -2179,6 +2227,7 @@ final class WorkflowEnforcementTest extends TestCase
             if ($score === 74) {
                 $this->patchJson('/api/v1/training/evaluations/' . $response->json('data.id'), [
                     'rating' => 75,
+                    'recommendation' => 'continue',
                     'scholarship_percentage' => 100,
                 ])->assertOk()
                     ->assertJsonPath('data.scholarship_percentage', 50);
@@ -2201,12 +2250,15 @@ final class WorkflowEnforcementTest extends TestCase
         $evaluationId = (int) $this->postJson('/api/v1/training/evaluations', [
             'trainee_id' => $trainee->id,
             'rating' => 74,
-            'recommendation' => 'continue',
+            'recommendation' => 'waitlisted',
             'evaluation_date' => Carbon::today()->toDateString(),
             'evaluation_type' => 'trainee_final',
         ])->assertCreated()->json('data.id');
 
-        $this->patchJson('/api/v1/training/evaluations/' . $evaluationId, ['rating' => 75])->assertOk();
+        $this->patchJson('/api/v1/training/evaluations/' . $evaluationId, [
+            'rating' => 75,
+            'recommendation' => 'continue',
+        ])->assertOk();
 
         $revisions = EvaluationRevision::query()->where('evaluation_id', $evaluationId)->orderBy('id')->get();
         $this->assertCount(2, $revisions);
@@ -2423,7 +2475,7 @@ final class WorkflowEnforcementTest extends TestCase
         $resultByScholarId = collect($report->results)->keyBy('scholar_id');
         $this->assertSame('passed', $resultByScholarId[$passedScholar->id]['evaluation_result']);
         $this->assertSame('failed', $resultByScholarId[$failedScholar->id]['evaluation_result']);
-        $this->assertSame('The scholar did not meet the required standard.', $resultByScholarId[$failedScholar->id]['evaluation_reason']);
+        $this->assertSame('Director marked this scholar as not recommended for renewal.', $resultByScholarId[$failedScholar->id]['evaluation_reason']);
         $this->assertSame('not_eligible', $resultByScholarId[$droppedScholar->id]['eligibility']);
         $this->assertSame('not_evaluated', $resultByScholarId[$droppedScholar->id]['evaluation_result']);
         $this->assertSame('waiting', $resultByScholarId[$inProgressScholar->id]['eligibility']);
@@ -3082,6 +3134,36 @@ final class WorkflowEnforcementTest extends TestCase
         ])->assertUnprocessable();
 
         $this->assertDatabaseMissing('applications', ['user_id' => $scholar->id]);
+    }
+
+    public function test_applicant_photo_signing_is_limited_to_authorized_viewers(): void
+    {
+        Storage::fake('private');
+        $path = 'application-photos/applicant.png';
+        Storage::disk('private')->put($path, 'png-bytes');
+
+        $applicant = User::factory()->create(['role' => 'trainee', 'talent_group' => 'marching-band']);
+        DB::table('applications')->insert([
+            'user_id' => $applicant->id,
+            'talent_group' => 'marching-band',
+            'status' => 'pending',
+            'photo_path' => $path,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->getJson('/api/v1/photos/sign?path=' . urlencode($path))->assertUnauthorized();
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'director', 'talent_group' => 'dance-club']));
+        $this->getJson('/api/v1/photos/sign?path=' . urlencode($path))->assertForbidden();
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'director', 'talent_group' => 'marching-band']));
+        $signedUrl = $this->getJson('/api/v1/photos/sign?path=' . urlencode($path))
+            ->assertOk()
+            ->json('data.url');
+        $this->assertNotEmpty($signedUrl);
+
+        $this->getJson('/api/v1/photos/view?path=' . urlencode($path))->assertForbidden();
     }
 
     public function test_only_officer_roles_save_a_profile_suffix(): void

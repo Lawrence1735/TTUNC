@@ -253,7 +253,7 @@ final class RecruitmentController extends Controller
 
         $photoPath = null;
         if ($request->hasFile('photo')) {
-            $photoPath = $request->file('photo')->store('application-photos', 'public');
+            $photoPath = $request->file('photo')->store('application-photos', 'private');
         }
 
         $data = $this->normalizeApplicationAddressInput($data);
@@ -269,7 +269,7 @@ final class RecruitmentController extends Controller
             ]));
         } catch (\Throwable $exception) {
             if ($photoPath !== null) {
-                Storage::disk('public')->delete($photoPath);
+                Storage::disk('private')->delete($photoPath);
             }
 
             throw $exception;

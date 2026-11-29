@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Mail\PasswordResetLinkMail;
 use App\Mail\PositionTurnoverMail;
 use App\Models\Document;
 use App\Models\Engagement;
@@ -140,10 +141,16 @@ final class AuthController extends Controller
         ], Response::HTTP_CREATED);
     }
 
+    /** Base SPA URL for links in emails; the production guard lives in forgotPassword. */
+    private function frontendUrl(): string
+    {
+        return rtrim((string) (config('app.frontend_url') ?: config('app.url')), '/');
+    }
+
     private function sendAccountSetupEmail(User $user, ?string $temporaryPassword = null): bool
     {
         $token = Password::broker()->createToken($user);
-        $frontendUrl = rtrim((string) config('app.frontend_url', env('FRONTEND_URL', config('app.url'))), '/');
+        $frontendUrl = $this->frontendUrl();
         $link = "{$frontendUrl}/?page=reset-password&token={$token}&email=" . urlencode($user->email);
 
         $body = implode(PHP_EOL, [
@@ -175,6 +182,10 @@ final class AuthController extends Controller
 
     public function forgotPassword(Request $request): JsonResponse
     {
+        if (app()->isProduction() && empty(config('app.frontend_url'))) {
+            throw new \RuntimeException('FRONTEND_URL must be configured in production so password reset links never fall back to APP_URL.');
+        }
+
         $data = $request->validate([
             'email' => ['required', 'email'],
             'role'  => ['nullable', Roles::assignableRule()],
@@ -190,7 +201,7 @@ final class AuthController extends Controller
         }
 
         $token = Password::broker()->createToken($user);
-        $frontendUrl = rtrim((string) config('app.frontend_url', env('FRONTEND_URL', config('app.url'))), '/');
+        $frontendUrl = $this->frontendUrl();
         $email = urlencode($user->email);
         $link = "{$frontendUrl}/?page=reset-password&token={$token}&email={$email}";
 
@@ -208,9 +219,11 @@ final class AuthController extends Controller
             config('app.name', 'TalentTrackUNC'),
         ]);
 
-        Mail::raw($body, function ($message) use ($user): void {
-            $message->to($user->email)->subject('Password Reset - ' . config('app.name', 'TalentTrackUNC'));
-        });
+        // Queued so response time does not reveal whether the account exists.
+        Mail::to($user->email)->queue(new PasswordResetLinkMail(
+            'Password Reset - ' . config('app.name', 'TalentTrackUNC'),
+            $body,
+        ));
 
         return response()->json([
             'message' => 'If an account exists for that email, a password reset link has been sent.',
@@ -372,7 +385,7 @@ final class AuthController extends Controller
         if (empty($photoPath) && $hasUserProfilePhotoPathColumn) {
             $photoPath = $user->profile_photo_path;
         }
-        $photoUrl = $photoPath ? Storage::disk('public')->url($photoPath) : null;
+        $photoUrl = PhotoController::signedUrlFor($photoPath, $user);
         
         $resolvedStudentId = $user->student_id ?: $latestApplication?->applicant_student_id;
         $resolvedBirthdate = $this->normalizeBirthdate($user->birthdate ?: $latestApplication?->applicant_birthdate);
@@ -607,21 +620,23 @@ final class AuthController extends Controller
             if ($latestApplication) {
                 // Delete old photo if exists
                 if (!empty($latestApplication->photo_path)) {
+                    Storage::disk('private')->delete($latestApplication->photo_path);
                     Storage::disk('public')->delete($latestApplication->photo_path);
                 }
                 
                 // Store new photo in applications table
                 $latestApplication->update([
-                    'photo_path' => $request->file('photo')->store('profile-photos', 'public')
+                    'photo_path' => $request->file('photo')->store('profile-photos', 'private')
                 ]);
             } elseif ($hasUserProfilePhotoPathColumn) {
                 // Fallback for legacy/manual accounts without linked application.
                 if (!empty($user->profile_photo_path)) {
+                    Storage::disk('private')->delete($user->profile_photo_path);
                     Storage::disk('public')->delete($user->profile_photo_path);
                 }
 
                 $user->update([
-                    'profile_photo_path' => $request->file('photo')->store('profile-photos', 'public'),
+                    'profile_photo_path' => $request->file('photo')->store('profile-photos', 'private'),
                 ]);
             } else {
                 // Never fabricate an application record; the photo has nowhere durable to go.
@@ -763,7 +778,7 @@ final class AuthController extends Controller
                 ->where('role', 'scholar');
         }
 
-        $users = $query->get()->map(function ($u) use ($traineeStatusColumn, $hasUserProfilePhotoPathColumn) {
+        $users = $query->get()->map(function ($u) use ($traineeStatusColumn, $hasUserProfilePhotoPathColumn, $currentUser) {
             $applicationSortColumn = Schema::hasColumn('applications', 'applied_at') ? 'applied_at' : 'created_at';
             $latestApplication = $u->applications
                 ->sortByDesc(fn ($app) => (string) ($app->{$applicationSortColumn} ?? ''))
@@ -775,7 +790,7 @@ final class AuthController extends Controller
             if (empty($photoPath) && $hasUserProfilePhotoPathColumn) {
                 $photoPath = $u->profile_photo_path;
             }
-            $photoUrl = $photoPath ? Storage::disk('public')->url($photoPath) : null;
+            $photoUrl = PhotoController::signedUrlFor($photoPath, $currentUser);
             $resolvedBirthdate = $this->normalizeBirthdate($u->birthdate ?: $latestApplication?->applicant_birthdate);
             $resolvedGender = $u->gender ?: $latestApplication?->applicant_gender;
             $resolvedAddress = $u->address ?: $latestApplication?->applicant_address;
@@ -1341,7 +1356,7 @@ final class AuthController extends Controller
         }
         $assignment .= ' on TalentTrackUNC.';
 
-        $frontendUrl = rtrim((string) config('app.frontend_url', env('FRONTEND_URL', config('app.url'))), '/');
+        $frontendUrl = $this->frontendUrl();
 
         if ($temporaryPassword !== null) {
             $subject = 'Your TalentTrackUNC account and role assignment';

@@ -274,12 +274,7 @@ export function AdminDashboard({
   };
   const getScholarPhotoSrc = (scholar?: Partial<UserType> | null): string => {
     const rawUrl = (scholar as any)?.profilePhotoUrl ?? (scholar as any)?.profile_photo_url;
-    const rawPath = (scholar as any)?.profilePhotoPath ?? (scholar as any)?.profile_photo_path;
-    return (
-      toAbsoluteBackendUrl(rawUrl) ||
-      (rawPath ? toAbsoluteBackendUrl(`/storage/${String(rawPath).replace(/^\/+/, '')}`) : '') ||
-      ''
-    );
+    return toAbsoluteBackendUrl(rawUrl) || '';
   };
 
   useEffect(() => {
@@ -379,11 +374,7 @@ export function AdminDashboard({
           address: data.address ?? prev?.address,
           createdAt: data.created_at ?? prev?.createdAt,
           profilePhotoPath: data.profile_photo_path ?? data.profilePhotoPath ?? (prev as any)?.profilePhotoPath,
-          profilePhotoUrl:
-            toAbsoluteBackendUrl(data.profile_photo_url ?? data.profilePhotoUrl) ??
-            ((data.profile_photo_path ?? data.profilePhotoPath)
-              ? toAbsoluteBackendUrl(`/storage/${String(data.profile_photo_path ?? data.profilePhotoPath).replace(/^\/+/, '')}`)
-              : (prev as any)?.profilePhotoUrl),
+          profilePhotoUrl: toAbsoluteBackendUrl(data.profile_photo_url ?? data.profilePhotoUrl) ?? (prev as any)?.profilePhotoUrl,
         } as UserType));
         setScholarConnections({
           traineeProfile: connections.trainee_profile ?? null,

@@ -37,12 +37,17 @@ const writeStoredToken = (token: string | null) => {
 inMemoryToken = readStoredToken();
 
 // ── Config ────────────────────────────────────────────────────────────────────
-const rawApiUrl = (import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
+const configuredApiUrl = import.meta.env.VITE_API_URL;
+if (import.meta.env.PROD && !configuredApiUrl) {
+  throw new Error('VITE_API_URL must be set when building for production.');
+}
+const rawApiUrl = (configuredApiUrl ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
 const API_BASE = /\/api\/v1$/i.test(rawApiUrl) ? rawApiUrl : `${rawApiUrl}/api/v1`;
 
 // ── Axios instance ─────────────────────────────────────────────────────────────
 export const api: AxiosInstance = axios.create({
   baseURL: API_BASE,
+  timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
     Accept: 'application/json',

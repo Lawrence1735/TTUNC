@@ -252,12 +252,7 @@ export function DirectorDashboardEnhanced({
   };
   const getScholarPhotoSrc = (scholar?: Partial<UserType> | null): string => {
     const rawUrl = (scholar as any)?.profilePhotoUrl ?? (scholar as any)?.profile_photo_url;
-    const rawPath = (scholar as any)?.profilePhotoPath ?? (scholar as any)?.profile_photo_path;
-    return (
-      toAbsoluteBackendUrl(rawUrl) ||
-      (rawPath ? toAbsoluteBackendUrl(`/storage/${String(rawPath).replace(/^\/+/, '')}`) : '') ||
-      ''
-    );
+    return toAbsoluteBackendUrl(rawUrl) || '';
   };
 
   const [currentView, setCurrentView] = useState<'recruitment' | 'training' | 'member-profile' | 'scholarship' | 'engagement' | 'documents'>(initialSection ?? 'recruitment');
@@ -1297,11 +1292,7 @@ export function DirectorDashboardEnhanced({
         const raw: any[] = Array.isArray(r.data) ? r.data : [];
         const mapped: UserType[] = raw.map((u: any) => ({
           profilePhotoPath: u.profile_photo_path ?? u.profilePhotoPath ?? undefined,
-          profilePhotoUrl:
-            toAbsoluteBackendUrl(u.profile_photo_url ?? u.profilePhotoUrl) ??
-            ((u.profile_photo_path ?? u.profilePhotoPath)
-              ? toAbsoluteBackendUrl(`/storage/${String(u.profile_photo_path ?? u.profilePhotoPath).replace(/^\/+/, '')}`)
-              : undefined),
+          profilePhotoUrl: toAbsoluteBackendUrl(u.profile_photo_url ?? u.profilePhotoUrl),
           id: String(u.id),
           name: normalizePersonName(u.name),
           email: u.email,

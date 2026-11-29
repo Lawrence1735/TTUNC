@@ -72,9 +72,7 @@ const mapSelfProfileResponse = (data: any) => {
     rawScholarshipPercentage == null || rawScholarshipPercentage === ''
       ? undefined
       : Number(rawScholarshipPercentage);
-  const profilePhotoUrl =
-    toAbsoluteBackendUrl(profilePhotoUrlRaw) ??
-    (profilePhotoPath ? toAbsoluteBackendUrl(`/storage/${String(profilePhotoPath).replace(/^\/+/, '')}`) : undefined);
+  const profilePhotoUrl = toAbsoluteBackendUrl(profilePhotoUrlRaw);
   const firstName = data.firstName ?? data.first_name;
   const middleName = data.middleName ?? data.middle_name;
   const lastName = data.lastName ?? data.last_name;
@@ -798,11 +796,7 @@ function AppContent() {
           const allUsers = r.data.map(u => ({
             // Support both snake_case and camelCase payloads from different endpoints.
             profilePhotoPath: u.profile_photo_path ?? u.profilePhotoPath ?? u.photo_path ?? u.photoPath ?? undefined,
-            profilePhotoUrl:
-              toAbsoluteBackendUrl(u.profile_photo_url ?? u.profilePhotoUrl ?? u.photo_url ?? u.photoUrl) ??
-              ((u.profile_photo_path ?? u.profilePhotoPath ?? u.photo_path ?? u.photoPath)
-                ? toAbsoluteBackendUrl(`/storage/${String(u.profile_photo_path ?? u.profilePhotoPath ?? u.photo_path ?? u.photoPath).replace(/^\/+/, '')}`)
-                : undefined),
+            profilePhotoUrl: toAbsoluteBackendUrl(u.profile_photo_url ?? u.profilePhotoUrl ?? u.photo_url ?? u.photoUrl),
             id: String(u.id),
             name: normalizePersonName(u.name),
             email: u.email,

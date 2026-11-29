@@ -2,6 +2,7 @@ import React from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { ScrollArea } from './ui/scroll-area';
 import { User } from './ui/icons';
+import { AuthorizedPhoto } from './AuthorizedPhoto';
 
 interface ApplicationDetailsDialogProps {
   open: boolean;
@@ -53,9 +54,6 @@ export function ApplicationDetailsDialog({ open, onOpenChange, application }: Ap
   const guardianRel = application.guardian_relationship ?? p.guardianRelationship ?? '—';
   const talentGroup = application.talent_group         ?? application.talentGroup ?? '';
   const photoPath   = application.photo_path           ?? null;
-  const photoUrl    = photoPath
-    ? `${import.meta.env.VITE_API_URL ?? 'http://localhost:8000'}/storage/${photoPath}`
-    : null;
   const appliedAt   = application.applied_at ?? application.appliedAt;
   const appliedDate = appliedAt
     ? new Date(appliedAt).toLocaleDateString('en-PH', { year: 'numeric', month: 'long', day: 'numeric' })
@@ -91,10 +89,12 @@ export function ApplicationDetailsDialog({ open, onOpenChange, application }: Ap
             {/* Header */}
             <div className="flex items-center gap-4 pb-4 border-b border-[#E0E0E0]">
               <div className="w-16 h-16 rounded-lg bg-[#7A1E1E]/10 border-2 border-[#7A1E1E]/30 flex items-center justify-center flex-shrink-0 overflow-hidden">
-                {photoUrl
-                  ? <img src={photoUrl} alt="Applicant photo" className="w-full h-full object-cover" />
-                  : <User className="w-8 h-8 text-[#7A1E1E]" />
-                }
+                <AuthorizedPhoto
+                  path={photoPath}
+                  alt="Applicant photo"
+                  className="w-full h-full object-cover"
+                  fallback={<User className="w-8 h-8 text-[#7A1E1E]" />}
+                />
               </div>
               <div className="min-w-0">
                 <h3 className="text-[#1A1A1A] text-[18px] font-bold truncate">{name}</h3>

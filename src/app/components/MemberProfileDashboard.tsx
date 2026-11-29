@@ -326,13 +326,11 @@ export function MemberProfileDashboard({
     || (user as any).photo_path
     || ''
   ).trim();
-  const resolvedProfilePhoto = rawProfilePhoto
-    ? (/^https?:\/\//i.test(rawProfilePhoto)
-      ? rawProfilePhoto
-      : rawProfilePhoto.startsWith('/')
-        ? `${backendBaseUrl}${rawProfilePhoto}`
-        : `${backendBaseUrl}/storage/${rawProfilePhoto.replace(/^\/+/, '')}`)
-    : '';
+  const resolvedProfilePhoto = /^https?:\/\//i.test(rawProfilePhoto)
+    ? rawProfilePhoto
+    : rawProfilePhoto.startsWith('/')
+      ? `${backendBaseUrl}${rawProfilePhoto}`
+      : '';
 
 
   // Assigned items data - categorized based on talent group using REAL inventory data
