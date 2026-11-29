@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\EngagementController;
 use App\Models\Document;
 use App\Models\Engagement;
 use App\Models\EngagementExcuse;
@@ -340,3 +341,13 @@ Artisan::command('accounts:deactivate-failed', function (): int {
 })->purpose('Deactivate failed scholar and trainee accounts whose 7-day grace period has passed');
 
 Schedule::command('accounts:deactivate-failed')->hourly();
+
+Artisan::command('engagements:expire-pending', function (): int {
+    app(EngagementController::class)->expirePastPendingItems();
+
+    $this->info('Expired past-due engagement requests and excuses.');
+
+    return self::SUCCESS;
+})->purpose('Reject engagement requests and excuses whose date has passed without a decision');
+
+Schedule::command('engagements:expire-pending')->hourly();

@@ -239,7 +239,7 @@ Verified by full read of `EngagementController.php` (about 1,400 lines) and `Sch
 - **Flow:**
   1. `store` (about line 758) validates the record. A conflict returns 409. Attachments are stored (up to 10 files, 5 MB each). Directors are notified when a cultural_arts_head creates an engagement.
   2. `update` (about line 882) approves or rejects. Approval moves `pending_director_approval` to `scheduled` (director only). It moves `pending_admin_approval` to `scheduled` (cultural_arts_head only). A past date returns 422. A conflict returns 409.
-  3. `index`, `rehearsals`, `update`, and `reviewExcuse` run `expirePastPendingItems`. It rejects past-dated pending engagements with reason "Event date passed before it was decided." It rejects pending excuses that are more than 2 days old and syncs attendance to absent. These writes happen on GET requests.
+  3. Expiry no longer runs during requests. The hourly command `engagements:expire-pending` calls `expirePastPendingItems`. It rejects past-dated pending engagements with reason "Event date passed before it was decided." It rejects pending excuses that are more than 2 days old and syncs attendance to absent. `index` and `rehearsals` (GET) only present past-dated pending engagements as `rejected` in the response and do not save. `update` still returns 422 for a past date, and `reviewExcuse` still returns 422 once the window closes. Expired excuse rows and their attendance stay pending until the hourly run.
   4. `saveAttendance` records `present` or `absent` for scholars. Directors may only save today's date.
   5. `submitExcuse` (about line 466) creates a `pending` excuse. Only scholars and trainees in the group may submit, and only while the window is open (closed on `session_date + 2 days`). `reviewExcuse` (about line 705) approves or rejects. Approval sets attendance to `excused`. A rejection requires `review_notes`.
 
@@ -519,11 +519,11 @@ Verified by full read of `AuthController.php` (1,507 lines) and `EnsureMemberCan
 |---|---|---|
 | Login | Validates `email`, `password` (`required`, `string`), and optional `role`. Invalid credentials return 401. A role mismatch returns 422. A blocked account returns 403 with code `account_access_disabled`. | `AuthController::login` (about lines 512 to 561) |
 | Token issue | Sanctum token named `api-token-{id}`. Keeps the 5 newest tokens and deletes the rest. | `login`, lines 543 to 556 |
-| Token revocation | `logout` deletes only the current token. `resetPassword` deletes all tokens. `positionTurnover` deletes the outgoing holder's tokens after commit. | `logout` (563), `resetPassword` (255), `positionTurnover` (1323) |
+| Token revocation | `logout` deletes only the current token. `resetPassword` deletes all tokens. `changePassword` deletes all tokens except the current one, so the session making the change stays signed in. `positionTurnover` deletes the outgoing holder's tokens after commit. | `logout` (563), `resetPassword` (255), `changePassword` (after the save, about line 323), `positionTurnover` (1323) |
 | Token refresh | Deletes the current token and issues a new one with the same abilities. | `refresh`, lines 667 to 694 |
 | Password rules | Login has no complexity rule. `store` uses `min:8` and `max:255` when a password is supplied, otherwise generates a 12-character one. `resetPassword` and `changePassword` require `min:8` and `confirmed`. No complexity rules were found. | `store` (44), `resetPassword` (233), `changePassword` (295) |
 | Password reuse | `changePassword` rejects a new password equal to the current one. | Lines 312 to 317 |
-| Change vs reset | `changePassword` verifies the current password, rotates `remember_token`, and does not revoke tokens. `resetPassword` revokes all tokens. | Lines 304 to 320 vs 255 |
+| Change vs reset | `changePassword` verifies the current password, rotates `remember_token`, and revokes every other token. `resetPassword` revokes all tokens. | Lines 304 to 330 vs 255 |
 | Forced change | `must_change_password` is set for new turnover accounts. `changePassword` clears it. It is not set by `store` or `resetPassword`. | Turnover at 1282, cleared at 319 |
 | Reset link | Expires after 60 minutes. Forgot-password returns a generic 200 to prevent account enumeration. Production requires `FRONTEND_URL`. | `config/auth.php:99`, `AuthController` lines 183 to 199 |
 | Throttling | Route `throttle:auth` on login, forgot, and reset. Rate limiter: 30/min per IP, and 5/min per IP plus email plus path. | `routes/api.php:29-31`, `AppServiceProvider.php:26-38` |
@@ -567,6 +567,7 @@ Defined in [console.php](C:/TTUNC/backend/routes/console.php). They require `php
 | `scholarship:remind-unsigned-contracts` | Hourly | Reminds scholars whose contract has been `evaluated` for more than 12 hours without signing |
 | `scholarship:remind-renewal-requirements` | Hourly | Reminds scholars whose renewal evaluation is within 24 hours and who have no renewal record created before that time. Also notifies directors. Deduped over 720 minutes. |
 | `accounts:deactivate-failed` | Hourly | Applies deactivation for accounts past `deactivation_due_at` |
+| `engagements:expire-pending` | Hourly | Rejects past-dated pending engagement requests and pending excuses older than 2 days, with notifications. Replaces the former writes on `GET /engagements` and `GET /engagements/rehearsals`. |
 | `private-files:secure` | Manual | Moves sensitive files from `public` to `private` disk and verifies SHA-256 |
 
 ### 5.2 Background Work and Queues
@@ -616,14 +617,14 @@ No inbound webhooks, payment gateways, or external identity providers were found
 - **Frontend API coupling.** The frontend calls the API directly from client files. `src/api/applicationClient.ts` covers the recruitment endpoints (`applications`, `recruitment/applications/{id}`, `schedule-interview`, `approve`, `reject`). `src/api/trainingClient.ts` covers trainees, attendance, attendance sessions, batch attendance, evaluations, and promotion. `src/app/services/authService.ts` covers logout, confirm-password, and change-password. `engagementService.ts` covers engagement attendance and delete. These client paths must be kept in sync with `api.php` by hand, since there is no generated client.
 - **Mixed role enforcement.** Each controller applies its own role checks. For example, excuse review is described as director-only, but `authorizeTrainee(write=true)` also admits SSFGO and cultural_arts_head. Route-level `role:` middleware and in-controller checks should be reviewed together.
 - **Engagement status gaps.** Any group-scoped user can set `pending_*` statuses through `EngagementController::update`. `ScheduleConflictService::engagementConflict` only excludes `cancelled`, so rejected and pending engagements still block slots.
-- **GET requests with writes.** `EngagementController::index` and `rehearsals` call `expirePastPendingItems`. `ScholarshipContractController::index` calls `markReadyIfRecorded`. `TrainingController::index` persists `talent_group` through `resolveAndPersistUserTalentGroup`. These are side effects on reads.
+- **GET requests with writes.** `ScholarshipContractController::index` calls `markReadyIfRecorded`. `TrainingController::index` persists `talent_group` through `resolveAndPersistUserTalentGroup`. These are side effects on reads. The engagement case is fixed: `GET /engagements` and `GET /engagements/rehearsals` no longer write, and an hourly command performs the expiry (see 3.7).
 - **Dead FormRequests.** `ApproveApplicationRequest` and `RejectApplicationRequest` are not used. Their rules conflict with the inline rules in `RecruitmentController` (`approval_notes` max 2000 vs 3000, `denial_feedback` required vs nullable).
 - **Unlocked transitions.** Most status transitions in the scholarship contract, product, and grade request controllers check status and then save without a lock or transaction. Only renewal `approve` uses `lockForUpdate`.
 - **Unverified items.** None remain open in this report. The `WorkflowTransitionService` acceptance path is verified (see 3.3). The second acceptance path in `ScholarshipContractController::approve` is traced (see 3.3). The `evaluator` role is removed (see above).
 - **Assigned accessory uniqueness (fixed).** `assignAccessory` copied `item_no` with `replicate()`, which broke the unique index for store-created accessories. A feature test confirmed it, and the fix assigns a new `item_no` and clears `property_tag` on the copy, inside the same transaction (see 3.8).
 - **Duplicate `$fillable` entry.** `Product.php` lists `property_tag` twice (lines 32 and 33).
 - **Renewal status re-derived in the frontend.** `ScholarshipRenewalReportsPanel.tsx` (`getRenewalStatus`, lines 357 to 398) and `ScholarContractDetailDrawer.tsx` (lines 66 to 74) recompute renewal status from the backend grade and attendance flags. The thresholds match today, but the rule is duplicated. Move the status into the backend response.
-- **Test coverage.** The test folder has 15 feature test files covering scholarship contracts, product lifecycle, engagements, notifications, training progress, and account setup. The unit suite has only the example test. The last run passed 261 tests with 1514 assertions.
+- **Test coverage.** The test folder has 15 feature test files covering scholarship contracts, product lifecycle, engagements, notifications, training progress, and account setup. The unit suite has only the example test. The last run passed 262 tests with 1525 assertions.
 - **Stale comments.** `WorkflowTransitionService` has comments describing the trainee staying a trainee until an admin accepts. That may not match current behavior. Verify before editing.
 - **Duplicate docblocks.** `ScholarshipRenewalEligibility::schedulingBlockReason` has two stacked docblocks. The first describes the pending-scholar rule and is misplaced.
 - **Duplicated grade logic.** Grade checks are repeated across `assess`, `schedulingBlockReason`, and `evaluationBlockReason`. A single helper would reduce drift.
@@ -634,7 +635,7 @@ No inbound webhooks, payment gateways, or external identity providers were found
 - **Synchronous mail.** Most mail is sent inline. Only password reset is queued. A slow provider would delay requests.
 - **No `ShouldQueue` jobs.** The `queue:listen` script in the dev flow has nothing to process except password reset mail.
 - **Schema drift risk.** `cleaned_schema.sql` was not compared to the migrations.
-- **Test coverage.** The test folder has 15 feature test files covering scholarship contracts, product lifecycle, engagements, notifications, training progress, and account setup. The unit suite has only the example test. The last run passed 261 tests with 1514 assertions.
+- **Test coverage.** The test folder has 15 feature test files covering scholarship contracts, product lifecycle, engagements, notifications, training progress, and account setup. The unit suite has only the example test. The last run passed 262 tests with 1525 assertions.
 - **Verification gaps.** None open in this report. The second `acceptPromotion` path is traced (see 3.3).
 
 ---
@@ -659,7 +660,7 @@ No inbound webhooks, payment gateways, or external identity providers were found
 - Section 2.1 controller line numbers for `ScholarshipController`, `DocumentController`, the notification controller, and the other controllers not listed above were not re-read.
 
 **Verified in this pass:**
-- Test suite: `php artisan test` in `backend/` gave 261 passed, 1514 assertions, exit code 0 (260 existing plus the new `assignAccessory` store-source test, which also checks the MTS transfer slip and the copy's lifecycle history).
+- Test suite: `php artisan test` in `backend/` gave 262 passed, 1525 assertions, exit code 0. This is the 260 original tests, the `assignAccessory` store-source test (which also checks the MTS transfer slip and the copy's lifecycle history), and the `changePassword` session-revocation test. The expiry regression is the updated `test_pending_requests_and_excuses_are_rejected_once_their_date_passes`, which asserts that `GET` does not write and that `engagements:expire-pending` does.
 - Renewal parity: thresholds match (75 passing, 85 for 100%, 75% attendance). The renewal status is re-derived in the frontend (drift risk, see section 6).
 - `assignAccessory` and `replicate()`: confirmed by a failing test with a store-created source (`UNIQUE constraint failed: products.item_no`), then fixed. The new test passes.
 
@@ -689,7 +690,7 @@ This revision cycle fixed workflow gaps that affected who can act on a record, h
 
 | Check | Result |
 |---|---|
-| Backend tests (`php artisan test`) | 224 passed, 1268 assertions at the time of the original revision. Re-run for this report: 261 passed, 1514 assertions (exit code 0). |
+| Backend tests (`php artisan test`) | 224 passed, 1268 assertions at the time of the original revision. Re-run for this report: 262 passed, 1525 assertions (exit code 0). |
 | Frontend typecheck (`npm run typecheck`) | Clean |
 | Browser checks | Requirements page at 1440px and 375px; engagement availability line with a temporary Director account (deleted afterward) |
 

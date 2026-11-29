@@ -54,6 +54,12 @@ final class AuthAndNotificationFlowTest extends TestCase
             });
         }
 
+        if (! Schema::hasColumn('users', 'must_change_password')) {
+            Schema::table('users', function (Blueprint $table): void {
+                $table->boolean('must_change_password')->default(false);
+            });
+        }
+
         if (! Schema::hasTable('personal_access_tokens')) {
             Schema::create('personal_access_tokens', function (Blueprint $table): void {
                 $table->id();
@@ -262,6 +268,33 @@ final class AuthAndNotificationFlowTest extends TestCase
             ->assertJsonPath('code', 'account_access_disabled');
 
         $this->assertDatabaseMissing('personal_access_tokens', ['id' => $token->accessToken->id]);
+    }
+
+    public function test_change_password_revokes_other_sessions_but_keeps_the_current_one(): void
+    {
+        $user = User::factory()->create([
+            'password' => 'old-password-123',
+        ]);
+        $currentToken = $user->createToken('current-device')->plainTextToken;
+        $oldToken = $user->createToken('old-device')->plainTextToken;
+
+        $this->withToken($currentToken)
+            ->postJson('/api/v1/auth/change-password', [
+                'current_password' => 'old-password-123',
+                'new_password' => 'new-password-456',
+                'new_password_confirmation' => 'new-password-456',
+            ])
+            ->assertOk();
+
+        $this->app['auth']->forgetGuards();
+        $this->withToken($oldToken)
+            ->getJson('/api/v1/me')
+            ->assertUnauthorized();
+        $this->app['auth']->forgetGuards();
+        $this->withToken($currentToken)
+            ->getJson('/api/v1/me')
+            ->assertOk();
+        $this->assertSame(1, $user->tokens()->count());
     }
 
     public function test_login_is_rate_limited_for_repeated_attempts(): void

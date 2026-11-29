@@ -32,6 +32,7 @@ use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Laravel\Sanctum\PersonalAccessToken;
 use Symfony\Component\HttpFoundation\Response;
 
 final class AuthController extends Controller
@@ -318,6 +319,13 @@ final class AuthController extends Controller
             'remember_token' => Str::random(60),
             'must_change_password' => false,
         ])->save();
+
+        $otherTokens = $user->tokens();
+        $currentToken = $user->currentAccessToken();
+        if ($currentToken instanceof PersonalAccessToken) {
+            $otherTokens->whereKeyNot($currentToken->getKey());
+        }
+        $otherTokens->delete();
 
         return response()->json([
             'message' => 'Password updated successfully.',

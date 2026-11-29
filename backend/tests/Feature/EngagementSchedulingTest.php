@@ -1232,7 +1232,22 @@ final class EngagementSchedulingTest extends TestCase
             ->update(['session_date' => now()->subDays(3)->toDateString()]);
 
         Sanctum::actingAs($director);
-        $this->getJson('/api/v1/engagements')->assertOk();
+        $statusesBefore = DB::table('engagements')->whereIn('id', [$requestId, $pendingEvent])->pluck('status', 'id');
+        $rows = collect($this->getJson('/api/v1/engagements')->assertOk()->json('data'))->keyBy('id');
+        $this->assertSame('rejected', $rows[$requestId]['status']);
+        $this->assertSame('rejected', $rows[$pendingEvent]['status']);
+        $this->assertSame(
+            $statusesBefore->all(),
+            DB::table('engagements')->whereIn('id', [$requestId, $pendingEvent])->pluck('status', 'id')->all(),
+            'GET must not persist engagement expiry.',
+        );
+        $this->assertDatabaseHas('engagement_excuses', ['id' => $excuse->json('data.id'), 'status' => 'pending']);
+        $this->assertFalse(DB::table('notifications')
+            ->where('message', 'like', '%Reason: Event date passed before it was decided.%')
+            ->exists());
+        $this->patchJson('/api/v1/engagements/' . $requestId, ['status' => 'scheduled'])->assertUnprocessable();
+
+        $this->artisan('engagements:expire-pending')->assertSuccessful();
 
         $this->assertDatabaseHas('engagements', ['id' => $requestId, 'status' => 'rejected']);
         $this->assertDatabaseHas('engagements', ['id' => $pendingEvent, 'status' => 'rejected']);

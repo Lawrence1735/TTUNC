@@ -33,7 +33,6 @@ final class EngagementController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $this->expirePastPendingItems();
         $talentGroup = $request->user()->talent_group;
         $userId = (int) $request->user()->id;
         $hasExcusesTable = Schema::hasTable('engagement_excuses');
@@ -71,6 +70,7 @@ final class EngagementController extends Controller
 
         $role = (string) $request->user()->role;
         $engagements = $query->orderBy('date')->get()->map(function (Engagement $engagement) use ($hasExcusesTable, $role, $officialScholarDate) {
+            $this->presentPastDueAsRejected($engagement);
             $engagement->setAttribute('current_user_excuses', $hasExcusesTable ? $engagement->excuses->values() : collect());
             if (in_array($role, ['director', 'ssfgo', 'cultural_arts_head'], true)) {
                 $engagement->setAttribute('availability_conflict', $this->pendingAvailabilityConflict($engagement));
@@ -97,7 +97,6 @@ final class EngagementController extends Controller
      */
     public function rehearsals(Request $request): JsonResponse
     {
-        $this->expirePastPendingItems();
         $talentGroup = $request->user()->talent_group;
         $userId = (int) $request->user()->id;
         $role = (string) $request->user()->role;
@@ -130,6 +129,7 @@ final class EngagementController extends Controller
         }
 
         $rehearsals = $query->orderBy('date')->get()->map(function (Engagement $engagement) use ($hasExcusesTable, $role, $officialScholarDate) {
+            $this->presentPastDueAsRejected($engagement);
             $engagement->setAttribute('current_user_excuses', $hasExcusesTable ? $engagement->excuses->values() : collect());
             if ($role === 'scholar') {
                 $engagement->setAttribute('scholar_eligible_from', $officialScholarDate);
@@ -713,7 +713,6 @@ final class EngagementController extends Controller
             return response()->json(['message' => 'You are not authorized to review this excuse.'], 403);
         }
 
-        $this->expirePastPendingItems();
         $excuse->refresh();
 
         if ($this->isExcuseWindowClosed($excuse->session_date)) {
@@ -885,7 +884,6 @@ final class EngagementController extends Controller
             return response()->json(['message' => 'You are not authorized to update this engagement.'], 403);
         }
 
-        $this->expirePastPendingItems();
         $engagement->refresh();
 
         if ($request->input('status') === 'scheduled' && $this->isPastDate($engagement->date)) {
@@ -1159,7 +1157,7 @@ final class EngagementController extends Controller
     /**
      * Expired approval requests and excuses past their two-day grace period are rejected.
      */
-    private function expirePastPendingItems(): void
+    public function expirePastPendingItems(): void
     {
         $today = now()->toDateString();
 
@@ -1216,6 +1214,17 @@ final class EngagementController extends Controller
                     ),
                 );
             });
+    }
+
+    private function presentPastDueAsRejected(Engagement $engagement): void
+    {
+        if (! in_array($engagement->status, ['pending_admin_approval', 'pending_director_approval'], true)
+            || ! $this->isPastDate($engagement->date)) {
+            return;
+        }
+
+        $engagement->setAttribute('status', 'rejected');
+        $engagement->setAttribute('rejection_reason', 'Event date passed before it was decided.');
     }
 
     private function isPastDate(mixed $date): bool
