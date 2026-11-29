@@ -36,15 +36,27 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined
 
-          if (id.includes('@radix-ui')) {
+          if (id.includes('@radix-ui') || id.includes('/@floating-ui/')) {
             return 'vendor-radix'
           }
 
-          if (id.includes('react-router')) {
-            return 'vendor-router'
+          if (id.includes('/lucide-react/')) {
+            return 'vendor-icons'
           }
 
-          return 'vendor-core'
+          if (id.includes('/axios/')) {
+            return 'vendor-axios'
+          }
+
+          if (id.includes('/jspdf/')) {
+            return 'vendor-jspdf'
+          }
+
+          if (id.includes('/sonner/')) {
+            return 'vendor-sonner'
+          }
+
+          return undefined
         },
       },
     },
