@@ -67,11 +67,20 @@ final class ScholarshipContractWorkflowTest extends TestCase
             });
         }
 
+        if (! Schema::hasTable('talent_groups')) {
+            Schema::create('talent_groups', function (Blueprint $table): void {
+                $table->id();
+                $table->string('slug', 60)->unique();
+                $table->string('name', 120);
+            });
+        }
+
         if (! Schema::hasTable('applications')) {
             Schema::create('applications', function (Blueprint $table): void {
                 $table->id();
                 $table->unsignedBigInteger('user_id')->nullable();
                 $table->string('talent_group', 60)->nullable();
+                $table->unsignedBigInteger('talent_group_id')->nullable();
                 $table->string('status', 40)->default('pending');
                 $table->timestamp('deleted_at')->nullable();
                 $table->timestamps();
@@ -1104,6 +1113,51 @@ final class ScholarshipContractWorkflowTest extends TestCase
 
         $users = collect($this->getJson('/api/v1/users')->assertOk()->json());
         $this->assertSame(75, $users->firstWhere('id', $scholar->id)['scholarship_percentage']);
+    }
+
+    public function test_listing_users_shows_resolved_talent_group_without_writing_to_the_database(): void
+    {
+        $admin = $this->makeUser('ssfgo');
+        $scholar = $this->makeUser('scholar', null);
+        $talentGroupId = DB::table('talent_groups')->insertGetId(['slug' => 'glee-club', 'name' => 'Glee Club']);
+        DB::table('applications')->insert([
+            'user_id' => $scholar->id,
+            'talent_group_id' => $talentGroupId,
+            'status' => 'approved',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $writes = [];
+        DB::listen(function ($query) use (&$writes): void {
+            if (preg_match('/^\s*(insert|update|delete)\b/i', $query->sql) === 1) {
+                $writes[] = $query->sql;
+            }
+        });
+
+        Sanctum::actingAs($admin);
+        $users = collect($this->getJson('/api/v1/users')->assertOk()->json());
+
+        $this->assertSame('glee-club', $users->firstWhere('id', $scholar->id)['talent_group']);
+        $this->assertSame([], $writes);
+        $this->assertNull(User::query()->find($scholar->id)->talent_group);
+    }
+
+    public function test_backfill_command_persists_resolved_talent_group_for_legacy_users(): void
+    {
+        $scholar = $this->makeUser('scholar', null);
+        $talentGroupId = DB::table('talent_groups')->insertGetId(['slug' => 'glee-club', 'name' => 'Glee Club']);
+        DB::table('applications')->insert([
+            'user_id' => $scholar->id,
+            'talent_group_id' => $talentGroupId,
+            'status' => 'approved',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->artisan('users:backfill-talent-groups')->assertSuccessful();
+
+        $this->assertSame('glee-club', User::query()->find($scholar->id)->talent_group);
     }
 
     public function test_cultural_arts_head_cannot_give_final_approval(): void

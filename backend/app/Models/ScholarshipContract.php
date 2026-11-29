@@ -8,7 +8,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class ScholarshipContract extends Model
 {
     public const STATUS_GRADES_REQUESTED = 'grades_requested';
-    public const STATUS_NOT_ELIGIBLE = 'not_eligible';
     public const STATUS_READY = 'ready_for_evaluation';
     public const STATUS_SCHEDULED = 'evaluation_scheduled';
     public const STATUS_EVALUATED = 'evaluated';

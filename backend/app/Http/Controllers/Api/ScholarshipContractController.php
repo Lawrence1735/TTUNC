@@ -153,7 +153,7 @@ final class ScholarshipContractController extends Controller
             return response()->json(['message' => 'Only SSFGO can mark grades as supplied.'], Response::HTTP_FORBIDDEN);
         }
 
-        if (! in_array($contract->status, [ScholarshipContract::STATUS_GRADES_REQUESTED, ScholarshipContract::STATUS_NOT_ELIGIBLE], true)) {
+        if ($contract->status !== ScholarshipContract::STATUS_GRADES_REQUESTED) {
             return response()->json(['message' => 'Grades can only be marked as supplied before evaluation is scheduled.'], Response::HTTP_CONFLICT);
         }
 
@@ -375,7 +375,7 @@ final class ScholarshipContractController extends Controller
         $marked = 0;
 
         ScholarshipContract::query()
-            ->whereIn('status', [ScholarshipContract::STATUS_GRADES_REQUESTED, ScholarshipContract::STATUS_NOT_ELIGIBLE])
+            ->where('status', ScholarshipContract::STATUS_GRADES_REQUESTED)
             ->chunkById(100, function ($contracts) use (&$marked): void {
                 foreach ($contracts as $contract) {
                     $previousStatus = $contract->status;
@@ -392,7 +392,7 @@ final class ScholarshipContractController extends Controller
     /** @return array{status: string, eligibility_reason: string}|null */
     private function readyAttributesIfRecorded(ScholarshipContract $contract): ?array
     {
-        if (! in_array($contract->status, [ScholarshipContract::STATUS_GRADES_REQUESTED, ScholarshipContract::STATUS_NOT_ELIGIBLE], true)) {
+        if ($contract->status !== ScholarshipContract::STATUS_GRADES_REQUESTED) {
             return null;
         }
 

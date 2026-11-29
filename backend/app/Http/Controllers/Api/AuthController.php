@@ -18,6 +18,7 @@ use App\Models\ScholarshipContract;
 use App\Models\Trainee;
 use App\Models\User;
 use App\Services\MemberAccessPolicy;
+use App\Services\UserTalentGroupResolver;
 use App\Support\Roles;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\Events\PasswordReset;
@@ -791,7 +792,7 @@ final class AuthController extends Controller
             $latestApplication = $u->applications
                 ->sortByDesc(fn ($app) => (string) ($app->{$applicationSortColumn} ?? ''))
                 ->first();
-            $resolvedTalentGroup = $this->resolveAndPersistUserTalentGroup($u, $latestApplication);
+            $resolvedTalentGroup = app(UserTalentGroupResolver::class)->resolve($u, $latestApplication);
 
             // Prefer application photo_path; fallback to users.profile_photo_path for legacy/manual accounts.
             $photoPath = $latestApplication?->photo_path;
@@ -846,56 +847,6 @@ final class AuthController extends Controller
         });
 
         return response()->json($users, Response::HTTP_OK);
-    }
-
-    private function resolveAndPersistUserTalentGroup(User $user, ?Application $latestApplication = null): ?string
-    {
-        $existing = $this->normalizeTalentGroupSlug((string) ($user->talent_group ?? ''));
-        if ($existing !== null) {
-            return $existing;
-        }
-
-        $candidate = $this->normalizeTalentGroupSlug((string) ($latestApplication?->talent_group ?? ''))
-            ?? $this->normalizeTalentGroupSlug((string) ($user->trainee?->application?->talent_group ?? ''));
-
-        if ($candidate === null) {
-            $latestEvaluation = Evaluation::query()
-                ->whereHas('trainee', fn ($query) => $query->where('user_id', (int) $user->id))
-                ->with(['trainee.application:id,talent_group,talent_group_id'])
-                ->orderByDesc('evaluation_date')
-                ->orderByDesc('id')
-                ->first(['id', 'trainee_id', 'evaluation_date']);
-
-            $candidate = $this->normalizeTalentGroupSlug((string) ($latestEvaluation?->trainee?->application?->talent_group ?? ''));
-        }
-
-        if ($candidate === null) {
-            return null;
-        }
-
-        // Data-heal legacy members: persist resolved group on users for consistent member/scholarship views.
-        $user->talent_group = $candidate;
-        $user->save();
-
-        return $candidate;
-    }
-
-    private function normalizeTalentGroupSlug(string $value): ?string
-    {
-        $raw = strtolower(trim($value));
-        if ($raw === '') {
-            return null;
-        }
-
-        $normalized = str_replace(['_', ' '], '-', $raw);
-
-        return match ($normalized) {
-            'marchingband', 'marching-band', 'band' => 'marching-band',
-            'gleeclub', 'glee-club', 'glee' => 'glee-club',
-            'danceclub', 'dance-club', 'dance' => 'dance-club',
-            'majorette', 'majorettes' => 'majorettes',
-            default => $normalized,
-        };
     }
 
     public function show(Request $request, User $user): JsonResponse

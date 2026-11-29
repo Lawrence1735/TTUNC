@@ -11,6 +11,7 @@ use App\Models\Trainee;
 use App\Models\User;
 use App\Services\AccountDeactivationService;
 use App\Services\NotificationService;
+use App\Services\UserTalentGroupResolver;
 use Carbon\Carbon;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -362,3 +363,11 @@ Artisan::command('scholarship:mark-ready-contracts', function (): int {
 })->purpose('Persist ready-for-evaluation status for scholarship contracts whose grades and attendance are final');
 
 Schedule::command('scholarship:mark-ready-contracts')->hourly();
+
+Artisan::command('users:backfill-talent-groups', function (): int {
+    $updated = app(UserTalentGroupResolver::class)->backfill();
+
+    $this->info("Backfilled talent group for {$updated} user(s).");
+
+    return self::SUCCESS;
+})->purpose('One-time backfill that persists resolved talent groups for legacy users (not scheduled)');
