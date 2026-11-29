@@ -353,7 +353,7 @@ final class WorkflowTransitionService
             throw new DomainException('A scholar account cannot be re-approved into trainee workflow.');
         }
 
-        if (in_array($role, ['ssfgo', 'cultural_arts_head', 'director', 'evaluator'], true)) {
+        if (in_array($role, ['ssfgo', 'cultural_arts_head', 'director'], true)) {
             throw new DomainException('Privileged accounts cannot be used for applicant-to-trainee approval.');
         }
 

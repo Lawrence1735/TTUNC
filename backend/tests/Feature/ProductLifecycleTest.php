@@ -1423,6 +1423,50 @@ final class ProductLifecycleTest extends TestCase
             ->assertJsonPath('message', 'Inventory items can only be assigned to members of the same talent group.');
     }
 
+    public function test_accessory_created_through_store_can_be_assigned_without_unique_item_no_collision(): void
+    {
+        $director = User::factory()->create(['role' => 'director', 'talent_group' => 'majorettes']);
+        $member = User::factory()->create(['role' => 'student', 'talent_group' => 'majorettes']);
+        Sanctum::actingAs($director);
+
+        $sourceId = (int) $this->postJson('/api/v1/products', [
+            'name' => 'Stored baton ribbon',
+            'type' => 'accessory',
+            'accessory_type' => 'Ribbon',
+            'talent_group' => 'majorettes',
+            'quantity' => 4,
+        ])->assertCreated()->json('id');
+        $this->assertNotNull(DB::table('products')->where('id', $sourceId)->value('item_no'));
+
+        $assigned = $this->postJson("/api/v1/products/{$sourceId}/assign-accessory", [
+            'assigned_to' => $member->id,
+            'quantity' => 2,
+        ])->assertCreated();
+
+        $assignedId = (int) $assigned->json('data.id');
+        $this->assertNotSame($sourceId, $assignedId);
+        $this->assertNotNull(DB::table('products')->where('id', $assignedId)->value('item_no'));
+        $this->assertNotSame(
+            DB::table('products')->where('id', $sourceId)->value('item_no'),
+            DB::table('products')->where('id', $assignedId)->value('item_no'),
+        );
+        $this->assertDatabaseHas('products', ['id' => $sourceId, 'quantity' => 2]);
+
+        Sanctum::actingAs($director);
+        $copyItemNo = DB::table('products')->where('id', $assignedId)->value('item_no');
+        $this->getJson('/api/v1/products/transfer-slips')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.item_no', $copyItemNo)
+            ->assertJsonPath('data.0.property_tag', null)
+            ->assertJsonPath('data.0.quantity', 2)
+            ->assertJsonPath('data.0.issued_to', $member->name);
+        $this->getJson("/api/v1/products/{$assignedId}/lifecycle-events")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.event_type', 'issued');
+    }
+
     public function test_accessory_assignment_consumes_only_requested_stock_and_records_audited_quantity(): void
     {
         $director = User::factory()->create(['role' => 'director', 'talent_group' => 'majorettes']);

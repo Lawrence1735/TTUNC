@@ -241,6 +241,9 @@ class ProductController extends Controller
             $this->ensureAssigneeMatchesTalentGroup($assignedTo, $talentGroup);
 
             $assigned = $stock->replicate();
+            // Unique identifiers belong to the physical stock row; the issued copy needs its own.
+            $assigned->item_no = (int) Product::query()->lockForUpdate()->max('item_no') + 1;
+            $assigned->property_tag = null;
             $assigned->quantity = $quantity;
             $assigned->assigned_to = $assignedTo;
             $assigned->status = 'assigned';
