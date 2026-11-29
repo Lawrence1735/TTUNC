@@ -78,11 +78,12 @@ final class RecruitmentController extends Controller
             ->select($applicationColumns)
             ->with(['interview', 'user']);
 
-        if ($request->user()->role === 'director') {
-            $talentGroup = trim((string) $request->user()->talent_group);
+        if ($request->user()->isDirectorOrEvaluator()) {
+            // Evaluators act as directors in every talent group, so they get no group filter.
+            $talentGroup = $request->user()->isEvaluator() ? null : trim((string) $request->user()->talent_group);
             if ($talentGroup === '') {
                 $query->whereRaw('1 = 0');
-            } else {
+            } elseif ($talentGroup !== null) {
                 $query->forTalentGroup($talentGroup);
                 if ($talentGroup === 'majorettes') {
                     if (Schema::hasColumn('applications', 'applicant_gender')) {
@@ -164,11 +165,15 @@ final class RecruitmentController extends Controller
         $query = Interview::query()
             ->with(['application'])
             ->whereHas('application', function ($applicationQuery) use ($request): void {
-                if ($request->user()->role !== 'director') {
+                if (! $request->user()->isDirectorOrEvaluator()) {
                     return;
                 }
 
-                $talentGroup = trim((string) $request->user()->talent_group);
+                // Evaluators act as directors in every talent group, so they get no group filter.
+                $talentGroup = $request->user()->isEvaluator() ? null : trim((string) $request->user()->talent_group);
+                if ($talentGroup === null) {
+                    return;
+                }
                 if ($talentGroup === '') {
                     $applicationQuery->whereRaw('1 = 0');
                     return;
@@ -997,10 +1002,18 @@ final class RecruitmentController extends Controller
 
     private function isApplicationDirector(Request $request, Application $application): bool
     {
-        $talentGroup = trim((string) $request->user()->talent_group);
+        $user = $request->user();
+        if (! $user->isDirectorOrEvaluator()) {
+            return false;
+        }
 
-        return $request->user()->role === 'director'
-            && $talentGroup !== ''
+        if ($user->isEvaluator()) {
+            return Application::query()->whereKey((int) $application->id)->exists();
+        }
+
+        $talentGroup = trim((string) $user->talent_group);
+
+        return $talentGroup !== ''
             && Application::query()
                 ->whereKey((int) $application->id)
                 ->forTalentGroup($talentGroup)

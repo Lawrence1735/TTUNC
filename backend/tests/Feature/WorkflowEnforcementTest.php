@@ -291,6 +291,15 @@ final class WorkflowEnforcementTest extends TestCase
             });
         }
 
+        if (! Schema::hasTable('talent_groups')) {
+            Schema::create('talent_groups', function (Blueprint $table): void {
+                $table->id();
+                $table->string('slug')->unique();
+                $table->string('name')->nullable();
+                $table->timestamps();
+            });
+        }
+
         if (! Schema::hasTable('training_attendance_excuses')) {
             Schema::create('training_attendance_excuses', function (Blueprint $table): void {
                 $table->id();
@@ -500,6 +509,8 @@ final class WorkflowEnforcementTest extends TestCase
         DB::table('scholarship_contracts')->delete();
         DB::table('notifications')->delete();
         DB::table('attendance_records')->delete();
+        DB::table('training_sessions')->delete();
+        DB::table('talent_groups')->delete();
         DB::table('academic_record_audits')->delete();
         DB::table('scholarships')->delete();
         DB::table('academic_records')->delete();
@@ -3217,6 +3228,187 @@ final class WorkflowEnforcementTest extends TestCase
 
         $this->patchJson('/api/v1/me', ['suffix' => 'PhD'])->assertOk();
         $this->assertNull($scholar->fresh()->suffix);
+    }
+
+    public function test_evaluator_without_talent_group_sees_trainees_from_every_group(): void
+    {
+        $bandTrainee = $this->createTraineeInGroup('marching-band');
+        $gleeTrainee = $this->createTraineeInGroup('glee-club');
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'evaluator', 'talent_group' => null]));
+
+        $ids = collect($this->getJson('/api/v1/training/trainees')->assertOk()->json('data'))->pluck('id');
+        $this->assertTrue($ids->contains($bandTrainee->id));
+        $this->assertTrue($ids->contains($gleeTrainee->id));
+    }
+
+    public function test_director_trainee_list_stays_limited_to_their_talent_group(): void
+    {
+        $bandTrainee = $this->createTraineeInGroup('marching-band');
+        $gleeTrainee = $this->createTraineeInGroup('glee-club');
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'director', 'talent_group' => 'marching-band']));
+
+        $ids = collect($this->getJson('/api/v1/training/trainees')->assertOk()->json('data'))->pluck('id');
+        $this->assertTrue($ids->contains($bandTrainee->id));
+        $this->assertFalse($ids->contains($gleeTrainee->id));
+    }
+
+    public function test_director_without_talent_group_is_still_forbidden_from_training(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['role' => 'director', 'talent_group' => null]));
+
+        $this->getJson('/api/v1/training/trainees')->assertForbidden();
+    }
+
+    public function test_evaluator_announcement_is_filed_under_payload_group_not_their_own(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['role' => 'evaluator', 'talent_group' => null]));
+
+        $this->postJson('/api/v1/announcements', [
+            'category' => 'General',
+            'date' => '2026-01-10',
+            'title' => 'Glee rehearsal moved',
+            'description' => 'Rehearsal moved to Room 2.',
+            'talent_group' => 'glee-club',
+        ])->assertCreated()->assertJsonPath('data.talent_group', 'glee-club');
+    }
+
+    public function test_director_announcement_is_stamped_with_their_own_group(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['role' => 'director', 'talent_group' => 'marching-band']));
+
+        $this->postJson('/api/v1/announcements', [
+            'category' => 'General',
+            'date' => '2026-01-10',
+            'title' => 'Band call time',
+            'description' => 'Call time is 3 PM.',
+            'talent_group' => 'glee-club',
+        ])->assertCreated()->assertJsonPath('data.talent_group', 'marching-band');
+    }
+
+    public function test_evaluator_attendance_session_requires_a_valid_talent_group(): void
+    {
+        $this->seedTalentGroups(['marching-band']);
+        Sanctum::actingAs(User::factory()->create(['role' => 'evaluator', 'talent_group' => null]));
+
+        $this->postJson('/api/v1/training/attendance/sessions', ['session_date' => '2026-01-10'])
+            ->assertStatus(422);
+        $this->postJson('/api/v1/training/attendance/sessions', [
+            'session_date' => '2026-01-10',
+            'talent_group' => 'not-a-group',
+        ])->assertStatus(422);
+        $this->assertSame(0, DB::table('training_sessions')->count());
+
+        $this->postJson('/api/v1/training/attendance/sessions', [
+            'session_date' => '2026-01-10',
+            'talent_group' => 'marching-band',
+        ])->assertOk();
+        $this->assertTrue(DB::table('training_sessions')
+            ->where('talent_group', 'marching-band')
+            ->whereDate('session_date', '2026-01-10')
+            ->exists());
+    }
+
+    public function test_evaluator_attendance_batch_rejects_trainees_from_another_group(): void
+    {
+        $this->seedTalentGroups(['marching-band', 'glee-club']);
+        $bandTrainee = $this->createTraineeInGroup('marching-band');
+        $gleeTrainee = $this->createTraineeInGroup('glee-club');
+        Sanctum::actingAs(User::factory()->create(['role' => 'evaluator', 'talent_group' => null]));
+
+        $this->postJson('/api/v1/training/attendance/batch', [
+            'session_date' => '2026-01-10',
+            'talent_group' => 'marching-band',
+            'records' => [
+                ['trainee_id' => $bandTrainee->id, 'status' => 'present'],
+                ['trainee_id' => $gleeTrainee->id, 'status' => 'present'],
+            ],
+        ])->assertStatus(422);
+        $this->assertSame(0, DB::table('attendance_records')->count());
+    }
+
+    public function test_evaluator_attendance_delete_requires_group_and_removes_only_that_group(): void
+    {
+        $this->seedTalentGroups(['marching-band', 'glee-club']);
+        $bandTrainee = $this->createTraineeInGroup('marching-band');
+        $gleeTrainee = $this->createTraineeInGroup('glee-club');
+        $this->seedAttendanceForDate($bandTrainee->id, 'marching-band', '2026-01-10');
+        $this->seedAttendanceForDate($gleeTrainee->id, 'glee-club', '2026-01-10');
+        Sanctum::actingAs(User::factory()->create(['role' => 'evaluator', 'talent_group' => null]));
+
+        $this->deleteJson('/api/v1/training/attendance/session/2026-01-10')->assertStatus(422);
+        $this->deleteJson('/api/v1/training/attendance/session/2026-01-10?talent_group=not-a-group')->assertStatus(422);
+        $this->assertSame(2, DB::table('attendance_records')->count());
+
+        $this->deleteJson('/api/v1/training/attendance/session/2026-01-10?talent_group=marching-band')->assertOk();
+        $this->assertSame(1, DB::table('attendance_records')->count());
+        $this->assertSame($gleeTrainee->id, (int) DB::table('attendance_records')->value('trainee_id'));
+        $this->assertTrue(DB::table('training_sessions')
+            ->where('talent_group', 'glee-club')
+            ->whereDate('session_date', '2026-01-10')
+            ->exists());
+    }
+
+    public function test_evaluator_clear_attendance_requires_group_and_clears_only_that_group(): void
+    {
+        $this->seedTalentGroups(['marching-band', 'glee-club']);
+        $bandTrainee = $this->createTraineeInGroup('marching-band');
+        $gleeTrainee = $this->createTraineeInGroup('glee-club');
+        $this->seedAttendanceForDate($bandTrainee->id, 'marching-band', '2026-01-10');
+        $this->seedAttendanceForDate($gleeTrainee->id, 'glee-club', '2026-01-10');
+        Sanctum::actingAs(User::factory()->create(['role' => 'evaluator', 'talent_group' => null]));
+
+        $this->deleteJson('/api/v1/training/attendance')->assertStatus(422);
+        $this->assertSame(2, DB::table('attendance_records')->count());
+
+        $this->deleteJson('/api/v1/training/attendance?talent_group=glee-club')->assertOk();
+        $this->assertSame(1, DB::table('attendance_records')->count());
+        $this->assertSame($bandTrainee->id, (int) DB::table('attendance_records')->value('trainee_id'));
+    }
+
+    private function seedTalentGroups(array $slugs): void
+    {
+        foreach ($slugs as $slug) {
+            DB::table('talent_groups')->insertOrIgnore([
+                'slug' => $slug,
+                'name' => $slug,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+    }
+
+    private function seedAttendanceForDate(int $traineeId, string $group, string $date): void
+    {
+        DB::table('training_sessions')->insert([
+            'session_date' => $date,
+            'talent_group' => $group,
+            'no_practice' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('attendance_records')->insert([
+            'trainee_id' => $traineeId,
+            'session_date' => $date,
+            'no_practice' => false,
+            'status' => 'present',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    private function createTraineeInGroup(string $group): object
+    {
+        $user = User::factory()->create(['role' => 'trainee', 'talent_group' => $group]);
+        $traineeId = DB::table('trainees')->insertGetId([
+            'user_id' => $user->id,
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return (object) ['id' => $traineeId];
     }
 }
 

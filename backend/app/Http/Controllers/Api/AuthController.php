@@ -47,7 +47,7 @@ final class AuthController extends Controller
     {
         $actor = $request->user();
 
-        if (!in_array($actor->role, ['ssfgo', 'cultural_arts_head', 'director'], true)) {
+        if (!in_array($actor->role, ['ssfgo', 'cultural_arts_head', ...Roles::DIRECTOR_LEVEL], true)) {
             return response()->json(['message' => 'Unauthorized.'], 403);
         }
 
@@ -80,20 +80,23 @@ final class AuthController extends Controller
             'suffix'                         => ['nullable', 'string', 'max:100'],
         ]);
 
-        if ($actor->role === 'director') {
+        if ($actor->isDirectorOrEvaluator()) {
             if (!in_array($data['role'], ['scholar', 'trainee', 'student'], true)) {
                 return response()->json([
                     'message' => 'Directors can only add scholar/trainee/student accounts.',
                 ], 403);
             }
 
-            if (empty($actor->talent_group)) {
-                return response()->json([
-                    'message' => 'Director account has no talent group configured.',
-                ], 422);
-            }
+            // An evaluator has no own talent group, so it must name the group in the payload.
+            if (!$actor->isEvaluator()) {
+                if (empty($actor->talent_group)) {
+                    return response()->json([
+                        'message' => 'Director account has no talent group configured.',
+                    ], 422);
+                }
 
-            $data['talent_group'] = $actor->talent_group;
+                $data['talent_group'] = $actor->talent_group;
+            }
         }
 
         if (empty($data['talent_group'])) {
@@ -777,14 +780,17 @@ final class AuthController extends Controller
             },
         ])->select($filterExistingColumns('users', $userSelectColumns));
 
-        if ($currentUser->role === 'director') {
-            // An empty slug would make forTalentGroup() a no-op and expose every scholar.
-            if (empty($currentUser->talent_group)) {
-                return response()->json(['data' => []]);
+        if ($currentUser->isDirectorOrEvaluator()) {
+            // Evaluators act across all talent groups, so only regular directors are group-scoped.
+            if (!$currentUser->isEvaluator()) {
+                // An empty slug would make forTalentGroup() a no-op and expose every scholar.
+                if (empty($currentUser->talent_group)) {
+                    return response()->json(['data' => []]);
+                }
+                $query->forTalentGroup((string) $currentUser->talent_group);
             }
-            // Directors only see scholars in their group; trainees are managed via the training endpoint
-            $query->forTalentGroup((string) $currentUser->talent_group)
-                ->where('role', 'scholar');
+            // Directors only see scholars; trainees are managed via the training endpoint
+            $query->where('role', 'scholar');
         }
 
         $users = $query->get()->map(function ($u) use ($traineeStatusColumn, $hasUserProfilePhotoPathColumn, $currentUser) {
@@ -855,7 +861,8 @@ final class AuthController extends Controller
         $traineeStatusColumn = Trainee::statusColumn();
 
         if (
-            $currentUser->role === 'director'
+            $currentUser->isDirectorOrEvaluator()
+            && !$currentUser->isEvaluator()
             && (
                 empty($currentUser->talent_group)
                 || (string) $user->talent_group !== (string) $currentUser->talent_group
@@ -1109,7 +1116,7 @@ final class AuthController extends Controller
             ->orderByDesc('id');
 
         // Directors only see the history of the talent groups they are assigned to.
-        if ((string) $user->role === 'director') {
+        if ($user->isDirectorOrEvaluator() && !$user->isEvaluator()) {
             $query->whereIn('talent_group', $this->assignedTalentGroups($user));
         }
 

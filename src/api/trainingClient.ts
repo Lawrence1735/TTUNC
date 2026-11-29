@@ -222,6 +222,7 @@ export class TrainingClient {
   async saveAttendanceSession(data: {
     session_date: string;
     no_practice?: boolean;
+    talent_group?: string;
   }): Promise<any> {
     try {
       const response = await apiClient.post('training/attendance/sessions', data);
@@ -239,6 +240,7 @@ export class TrainingClient {
   async upsertAttendanceSession(data: {
     session_date: string;
     no_practice?: boolean;
+    talent_group?: string;
     records: Array<{ trainee_id: number; status: 'present' | 'absent' | 'excused' | 'unmarked' }>;
   }): Promise<any> {
     try {
@@ -252,11 +254,14 @@ export class TrainingClient {
   }
 
   /**
-   * Delete all attendance records for one session date
+   * Delete all attendance records for one session date.
+   * Evaluators must pass talent_group; the API rejects the request otherwise.
    */
-  async deleteAttendanceSession(sessionDate: string): Promise<any> {
+  async deleteAttendanceSession(sessionDate: string, talentGroup?: string): Promise<any> {
     try {
-      const response = await apiClient.delete(`training/attendance/session/${sessionDate}`);
+      const response = await apiClient.delete(`training/attendance/session/${sessionDate}`, {
+        params: talentGroup ? { talent_group: talentGroup } : undefined,
+      });
       invalidateTrainingCache();
       return response.data?.data || response.data;
     } catch (err: unknown) {
@@ -268,9 +273,11 @@ export class TrainingClient {
   /**
    * Clear all attendance records visible to current user scope
    */
-  async clearAttendance(): Promise<any> {
+  async clearAttendance(talentGroup?: string): Promise<any> {
     try {
-      const response = await apiClient.delete('training/attendance');
+      const response = await apiClient.delete('training/attendance', {
+        params: talentGroup ? { talent_group: talentGroup } : undefined,
+      });
       invalidateTrainingCache();
       return response.data?.data || response.data;
     } catch (err: unknown) {

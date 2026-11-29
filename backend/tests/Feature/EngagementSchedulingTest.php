@@ -977,6 +977,44 @@ final class EngagementSchedulingTest extends TestCase
         $this->assertEqualsCanonicalizing(['marching-band', 'majorettes'], $groups);
     }
 
+    public function test_evaluator_approves_engagements_across_groups_and_files_new_ones_under_payload_groups(): void
+    {
+        $admin = User::factory()->create(['role' => 'cultural_arts_head']);
+        $evaluator = User::factory()->create(['role' => 'evaluator', 'talent_group' => null]);
+        $gleeDirector = User::factory()->create(['role' => 'director', 'talent_group' => 'glee-club']);
+        $eventDate = now()->addDays(30)->toDateString();
+
+        Sanctum::actingAs($admin);
+        $bandId = $this->postJson('/api/v1/engagements', [
+            'event_name' => 'Band parade',
+            'date' => $eventDate,
+            'time' => '09:00',
+            'venue' => 'Main Hall',
+            'type' => 'performance',
+            'talent_groups' => ['marching-band'],
+        ])->assertCreated()->json('data.id');
+
+        Sanctum::actingAs($gleeDirector);
+        $this->patchJson('/api/v1/engagements/' . $bandId, ['status' => 'scheduled'])->assertForbidden();
+
+        Sanctum::actingAs($evaluator);
+        $this->patchJson('/api/v1/engagements/' . $bandId, ['status' => 'scheduled'])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'scheduled');
+
+        $gleeId = $this->postJson('/api/v1/engagements', [
+            'event_name' => 'Glee rehearsal',
+            'date' => $eventDate,
+            'time' => '18:00',
+            'venue' => 'Chapel',
+            'type' => 'rehearsal',
+            'talent_groups' => ['glee-club'],
+        ])->assertCreated()->json('data.id');
+
+        $this->assertSame(['glee-club'], \App\Models\Engagement::find($gleeId)->talent_groups);
+        $this->assertSame(['marching-band'], \App\Models\Engagement::find($bandId)->talent_groups);
+    }
+
     public function test_engagement_approval_requires_the_intended_role_and_rejection_reason(): void
     {
         $admin = User::factory()->create(['role' => 'cultural_arts_head']);

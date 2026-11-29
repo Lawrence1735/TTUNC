@@ -1407,6 +1407,27 @@ final class ProductLifecycleTest extends TestCase
         ]);
     }
 
+    public function test_evaluator_files_products_under_payload_group_and_directors_only_see_their_own(): void
+    {
+        $evaluator = User::factory()->create(['role' => 'evaluator', 'talent_group' => null]);
+        $gleeDirector = User::factory()->create(['role' => 'director', 'talent_group' => 'glee-club']);
+        Sanctum::actingAs($evaluator);
+
+        $majorettesProductId = (int) $this->postJson('/api/v1/products', [
+            'name' => 'Majorette baton',
+            'type' => 'accessory',
+            'accessory_type' => 'Baton',
+            'talent_group' => 'majorettes',
+            'quantity' => 3,
+        ])->assertCreated()->json('id');
+        $this->assertSame('majorettes', DB::table('products')->where('id', $majorettesProductId)->value('talent_group'));
+
+        $this->assertTrue(collect($this->getJson('/api/v1/products')->assertOk()->json())->pluck('id')->contains($majorettesProductId));
+
+        Sanctum::actingAs($gleeDirector);
+        $this->assertFalse(collect($this->getJson('/api/v1/products')->assertOk()->json())->pluck('id')->contains($majorettesProductId));
+    }
+
     public function test_accessories_cannot_be_assigned_across_talent_groups(): void
     {
         $director = User::factory()->create(['role' => 'director', 'talent_group' => 'majorettes']);

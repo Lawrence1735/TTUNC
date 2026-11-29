@@ -42,14 +42,16 @@ final class AcademicRecordController extends Controller
 
         if ($actor->role === 'scholar') {
             $query->where('user_id', (int) $actor->id);
-        } elseif ($actor->role === 'director') {
-            // An empty slug would make forTalentGroup() a no-op and expose every record.
-            if (empty($actor->talent_group)) {
-                return response()->json(['data' => []]);
+        } elseif ($actor->isDirectorOrEvaluator()) {
+            // Evaluators span every talent group. For directors, an empty slug would make forTalentGroup() a no-op and expose every record.
+            if (! $actor->isEvaluator()) {
+                if (empty($actor->talent_group)) {
+                    return response()->json(['data' => []]);
+                }
+                $query->whereHas('user', function ($userQuery) use ($actor): void {
+                    $userQuery->forTalentGroup((string) $actor->talent_group);
+                });
             }
-            $query->whereHas('user', function ($userQuery) use ($actor): void {
-                $userQuery->forTalentGroup((string) $actor->talent_group);
-            });
         } elseif (! in_array($actor->role, ['ssfgo', 'cultural_arts_head'], true)) {
             return response()->json(['message' => 'You are not authorized to view academic records.'], 403);
         }

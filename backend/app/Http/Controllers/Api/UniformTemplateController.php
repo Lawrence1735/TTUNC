@@ -15,7 +15,7 @@ class UniformTemplateController extends Controller
     {
         $query = UniformTemplate::query()->orderBy('set_name');
         $user = $request->user();
-        if ($user && $user->role === 'director') {
+        if ($user && $user->isDirectorOrEvaluator() && ! $user->isEvaluator()) {
             $query->where('talent_group', $user->talent_group);
         }
 
@@ -32,7 +32,14 @@ class UniformTemplateController extends Controller
         ]);
 
         $user = $request->user();
-        $talentGroup = $user && $user->role === 'director' ? $user->talent_group : null;
+        $talentGroup = null;
+        if ($user && $user->isEvaluator()) {
+            // Evaluators act across groups, so the template is filed under the group named in the payload (if any).
+            $group = $request->input('talent_group');
+            $talentGroup = is_string($group) && trim($group) !== '' ? trim($group) : null;
+        } elseif ($user && $user->role === 'director') {
+            $talentGroup = $user->talent_group;
+        }
         abort_if($user && $user->role === 'director' && trim((string) $talentGroup) === '', 403, 'A talent group is required to manage inventory.');
 
         $template = UniformTemplate::query()->firstOrCreate(

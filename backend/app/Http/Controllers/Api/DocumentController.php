@@ -44,9 +44,9 @@ final class DocumentController extends Controller
         $actor = $request->user();
         $role = (string) $actor->role;
 
-        if (in_array($role, ['ssfgo', 'cultural_arts_head'], true)) {
-            // SSFGO and Cultural Arts heads can see all documents.
-        } elseif ($role === 'director') {
+        if (in_array($role, ['ssfgo', 'cultural_arts_head'], true) || $actor->isEvaluator()) {
+            // SSFGO, Cultural Arts heads and evaluators (who act as directors in every group) can see all documents.
+        } elseif ($actor->isDirectorOrEvaluator()) {
             $talentGroup = (string) $actor->talent_group;
             // An empty slug would make forTalentGroup() a no-op and expose every document.
             if ($talentGroup === '') {
@@ -288,7 +288,7 @@ final class DocumentController extends Controller
      */
     public function update(Request $request, Document $document): JsonResponse
     {
-        if ($request->user()->role === 'director' && ! $this->canAccessDocument($request->user(), $document)) {
+        if ($request->user()->isDirectorOrEvaluator() && ! $this->canAccessDocument($request->user(), $document)) {
             return response()->json(['message' => 'Unauthorized.'], 403);
         }
 
@@ -372,7 +372,7 @@ final class DocumentController extends Controller
      */
     public function destroy(Request $request, Document $document): JsonResponse
     {
-        if ($request->user()->role === 'director' && ! $this->canAccessDocument($request->user(), $document)) {
+        if ($request->user()->isDirectorOrEvaluator() && ! $this->canAccessDocument($request->user(), $document)) {
             return response()->json(['message' => 'Unauthorized.'], 403);
         }
 
@@ -493,7 +493,11 @@ final class DocumentController extends Controller
             return true;
         }
 
-        if ($role === 'director') {
+        if ($actor->isEvaluator()) {
+            return true;
+        }
+
+        if ($actor->isDirectorOrEvaluator()) {
             $actorGroup = strtolower(str_replace('_', '-', trim((string) $actor->talent_group)));
             if ($actorGroup === '') {
                 return false;

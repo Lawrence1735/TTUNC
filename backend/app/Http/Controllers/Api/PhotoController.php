@@ -59,7 +59,7 @@ class PhotoController extends Controller
 
     private static function viewerCanAccess(User $viewer, string $path): bool
     {
-        if (in_array($viewer->role, ['ssfgo', 'cultural_arts_head'], true)) {
+        if ($viewer->isEvaluator() || in_array($viewer->role, ['ssfgo', 'cultural_arts_head'], true)) {
             return true;
         }
 
@@ -71,7 +71,7 @@ class PhotoController extends Controller
                 return true;
             }
 
-            return $viewer->role === 'director'
+            return $viewer->isDirectorOrEvaluator()
                 && $viewerGroup !== ''
                 && Application::query()
                     ->whereKey((int) $application->id)
@@ -92,7 +92,7 @@ class PhotoController extends Controller
             return true;
         }
 
-        return $viewer->role === 'director'
+        return $viewer->isDirectorOrEvaluator()
             && $viewerGroup !== ''
             && trim((string) $owner->talent_group) === $viewerGroup;
     }

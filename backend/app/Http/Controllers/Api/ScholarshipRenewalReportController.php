@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Services\AccountDeactivationService;
 use App\Services\NotificationService;
 use App\Services\ScholarshipRenewalEligibility;
+use App\Support\Roles;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -35,14 +36,15 @@ final class ScholarshipRenewalReportController extends Controller
     public function index(Request $request): JsonResponse
     {
         $actor = $request->user();
-        if (! in_array((string) $actor->role, ['director', 'ssfgo', 'cultural_arts_head'], true)) {
+        if (! in_array((string) $actor->role, [...Roles::DIRECTOR_LEVEL, Roles::SSFGO, Roles::CULTURAL_ARTS_HEAD], true)) {
             return response()->json(['message' => 'You are not authorized to view renewal reports.'], Response::HTTP_FORBIDDEN);
         }
 
         $query = ScholarshipRenewalReport::query()
             ->with(['submitter:id,name', 'confirmer:id,name', 'approver:id,name'])
             ->orderByDesc('created_at');
-        if ($actor->role === 'director') {
+        // Evaluators act as directors in every talent group, so they are not filtered by group.
+        if ($actor->isDirectorOrEvaluator() && ! $actor->isEvaluator()) {
             $query->where('talent_group', (string) $actor->talent_group);
         }
 
@@ -52,7 +54,7 @@ final class ScholarshipRenewalReportController extends Controller
     public function store(Request $request): JsonResponse
     {
         $actor = $request->user();
-        if (! in_array((string) $actor->role, ['director', 'ssfgo'], true)) {
+        if (! in_array((string) $actor->role, [...Roles::DIRECTOR_LEVEL, Roles::SSFGO], true)) {
             return response()->json(['message' => 'Only directors and SSFGO can submit talent-group renewal reports.'], Response::HTTP_FORBIDDEN);
         }
 
@@ -60,11 +62,12 @@ final class ScholarshipRenewalReportController extends Controller
             'semester' => ['required', 'string', 'max:50'],
             'year' => ['required', 'integer', 'min:2000', 'max:2100'],
         ];
-        if ($actor->role === 'ssfgo') {
+        // Evaluators have no talent group of their own, so like SSFGO they must name the group in the payload.
+        if ($actor->role === 'ssfgo' || $actor->isEvaluator()) {
             $rules['talent_group'] = ['required', 'string', 'max:120'];
         }
         $data = $request->validate($rules);
-        $talentGroup = $actor->role === 'ssfgo'
+        $talentGroup = $actor->role === 'ssfgo' || $actor->isEvaluator()
             ? trim((string) $data['talent_group'])
             : trim((string) $actor->talent_group);
         if ($talentGroup === '') {

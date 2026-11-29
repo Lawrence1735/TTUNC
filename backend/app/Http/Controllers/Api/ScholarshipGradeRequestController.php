@@ -10,6 +10,7 @@ use App\Models\ScholarshipGradeRequest;
 use App\Models\User;
 use App\Services\NotificationService;
 use App\Services\ScholarshipRenewalEligibility;
+use App\Support\Roles;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -37,7 +38,7 @@ final class ScholarshipGradeRequestController extends Controller
     public function index(Request $request): JsonResponse
     {
         $actor = $request->user();
-        if (! in_array((string) $actor->role, ['director', 'ssfgo', 'cultural_arts_head'], true)) {
+        if (! in_array((string) $actor->role, [...Roles::DIRECTOR_LEVEL, Roles::SSFGO, Roles::CULTURAL_ARTS_HEAD], true)) {
             return response()->json(['message' => 'You are not authorized to view grade requests.'], Response::HTTP_FORBIDDEN);
         }
 
@@ -45,7 +46,8 @@ final class ScholarshipGradeRequestController extends Controller
             ->with(['requester:id,name', 'fulfiller:id,name', 'scholars:id,name,student_id'])
             ->orderByDesc('requested_at');
 
-        if ($actor->role === 'director') {
+        // Evaluators act as directors in every talent group, so they are not filtered by group.
+        if ($actor->isDirectorOrEvaluator() && ! $actor->isEvaluator()) {
             $query->where('talent_group', (string) $actor->talent_group);
         }
 
@@ -85,7 +87,7 @@ final class ScholarshipGradeRequestController extends Controller
     public function store(Request $request): JsonResponse
     {
         $actor = $request->user();
-        if ($actor->role !== 'director') {
+        if (! $actor->isDirectorOrEvaluator()) {
             return response()->json(['message' => 'Only directors can request scholarship grades.'], Response::HTTP_FORBIDDEN);
         }
 
@@ -94,8 +96,12 @@ final class ScholarshipGradeRequestController extends Controller
             'year' => ['required', 'integer', 'min:2000', 'max:2100'],
             'scholar_ids' => ['required', 'array', 'min:1'],
             'scholar_ids.*' => ['integer'],
+            'talent_group' => ['nullable', 'string', 'max:120'],
         ]);
-        $talentGroup = trim((string) $actor->talent_group);
+        // Evaluators have no talent group of their own; they must name the group in the payload.
+        $talentGroup = $actor->isEvaluator()
+            ? trim((string) ($data['talent_group'] ?? ''))
+            : trim((string) $actor->talent_group);
         if ($talentGroup === '') {
             return response()->json(['message' => 'Your account is not assigned to a talent group.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }

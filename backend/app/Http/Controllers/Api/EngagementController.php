@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Services\MemberAccessPolicy;
 use App\Services\NotificationService;
 use App\Services\ScheduleConflictService;
+use App\Support\Roles;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -52,7 +53,8 @@ final class EngagementController extends Controller
         }
 
         // SSFGO and Cultural Arts heads see every request; everyone else sees only events assigned to their talent group.
-        if (! in_array($request->user()->role, ['ssfgo', 'cultural_arts_head'], true)) {
+        // Evaluators act as directors across every talent group, so they are never filtered by group.
+        if (! in_array($request->user()->role, ['ssfgo', 'cultural_arts_head'], true) && ! $request->user()->isEvaluator()) {
             $query->forTalentGroup((string) $talentGroup, false);
         }
 
@@ -72,7 +74,7 @@ final class EngagementController extends Controller
         $engagements = $query->orderBy('date')->get()->map(function (Engagement $engagement) use ($hasExcusesTable, $role, $officialScholarDate) {
             $this->presentPastDueAsRejected($engagement);
             $engagement->setAttribute('current_user_excuses', $hasExcusesTable ? $engagement->excuses->values() : collect());
-            if (in_array($role, ['director', 'ssfgo', 'cultural_arts_head'], true)) {
+            if (in_array($role, [...Roles::DIRECTOR_LEVEL, Roles::SSFGO, Roles::CULTURAL_ARTS_HEAD], true)) {
                 $engagement->setAttribute('availability_conflict', $this->pendingAvailabilityConflict($engagement));
             }
             if ($role === 'scholar') {
@@ -81,7 +83,7 @@ final class EngagementController extends Controller
             if ($hasExcusesTable) {
                 $engagement->unsetRelation('excuses');
             }
-            if (! in_array($role, ['director', 'ssfgo', 'cultural_arts_head'], true)) {
+            if (! in_array($role, [...Roles::DIRECTOR_LEVEL, Roles::SSFGO, Roles::CULTURAL_ARTS_HEAD], true)) {
                 $engagement->unsetRelation('assignedScholars');
             }
             $this->withAttachmentDownloadUrls($engagement);
@@ -116,7 +118,8 @@ final class EngagementController extends Controller
             ]);
         }
 
-        if (! in_array($role, ['ssfgo', 'cultural_arts_head'], true)) {
+        // Evaluators act as directors across every talent group, so they are never filtered by group.
+        if (! in_array($role, ['ssfgo', 'cultural_arts_head'], true) && ! $request->user()->isEvaluator()) {
             $query->forTalentGroup((string) $talentGroup, false);
         }
 
@@ -158,7 +161,7 @@ final class EngagementController extends Controller
                 }
             });
 
-        if (! in_array($role, ['director', 'ssfgo', 'cultural_arts_head'], true)) {
+        if (! in_array($role, [...Roles::DIRECTOR_LEVEL, Roles::SSFGO, Roles::CULTURAL_ARTS_HEAD], true)) {
             $query->where('user_id', (int) $request->user()->id);
         }
         if ($role === 'scholar') {
@@ -247,7 +250,7 @@ final class EngagementController extends Controller
             'records.*.status' => ['required', 'in:present,absent'],
         ]);
 
-        if ($request->user()->role === 'director' && $data['session_date'] !== today()->toDateString()) {
+        if ($request->user()->isDirectorOrEvaluator() && $data['session_date'] !== today()->toDateString()) {
             return response()->json(['message' => 'Attendance can only be recorded on the day of the event.'], 422);
         }
 
@@ -589,12 +592,12 @@ final class EngagementController extends Controller
             abort(403, 'Unauthorized.');
         }
 
-        if (! $isMember && $role !== 'director') {
+        if (! $isMember && ! $actor->isDirectorOrEvaluator()) {
             abort(403, 'Unauthorized.');
         }
 
         $excuse->loadMissing('engagement');
-        if ($role === 'director' && (! $excuse->engagement || ! $this->canDirectorAccess($request, $excuse->engagement))) {
+        if ($actor->isDirectorOrEvaluator() && (! $excuse->engagement || ! $this->canDirectorAccess($request, $excuse->engagement))) {
             abort(403, 'Unauthorized.');
         }
 
@@ -658,8 +661,9 @@ final class EngagementController extends Controller
             ->where('status', 'pending')
             ->latest('submitted_at');
 
-        if ((string) $user->role === 'director') {
-            $talentGroup = (string) ($user->talent_group ?? '');
+        if ($user->isDirectorOrEvaluator()) {
+            // A null group leaves the engagement query unscoped, so evaluators see every talent group.
+            $talentGroup = $user->isEvaluator() ? null : (string) ($user->talent_group ?? '');
             $query->whereHas('engagement', function ($q) use ($talentGroup) {
                 $q->forTalentGroup($talentGroup);
             });
@@ -684,7 +688,7 @@ final class EngagementController extends Controller
             ->where('attachment_path', '!=', '')
             ->latest('submitted_at')
             ->get()
-            ->filter(fn (EngagementExcuse $excuse): bool => (string) $request->user()->role !== 'director'
+            ->filter(fn (EngagementExcuse $excuse): bool => ! $request->user()->isDirectorOrEvaluator()
                 || ($excuse->engagement !== null && $this->canDirectorAccess($request, $excuse->engagement)))
             ->values();
 
@@ -792,17 +796,25 @@ final class EngagementController extends Controller
 
         $isRehearsal = $data['type'] === 'rehearsal';
         if ($isRehearsal) {
-            if ($request->user()->role !== 'director') {
+            if (! $request->user()->isDirectorOrEvaluator()) {
                 return response()->json(['message' => 'Only directors can create rehearsals.'], 403);
             }
-            $directorGroup = trim((string) $request->user()->talent_group);
-            if ($directorGroup === '') {
+            // An evaluator files rehearsals under the payload's talent groups, never under their own (possibly empty) group.
+            $isEvaluator = $request->user()->isEvaluator();
+            $directorGroup = $isEvaluator ? '' : trim((string) $request->user()->talent_group);
+            if (! $isEvaluator && $directorGroup === '') {
                 return response()->json(['message' => 'Your account is not assigned to a talent group.'], 422);
             }
             if (! in_array($data['status'] ?? 'scheduled', ['scheduled', 'completed', 'cancelled'], true)) {
                 return response()->json(['message' => 'Rehearsals must be scheduled, completed, or cancelled.'], 422);
             }
-            $data['talent_groups'] = [$directorGroup];
+            if ($isEvaluator) {
+                if (empty($data['talent_groups'])) {
+                    return response()->json(['message' => 'Select at least one talent group for this rehearsal.'], 422);
+                }
+            } else {
+                $data['talent_groups'] = [$directorGroup];
+            }
         } else {
             if ($request->user()->role !== 'cultural_arts_head') {
                 return response()->json(['message' => 'Only the cultural arts head can create engagements.'], 403);
@@ -929,12 +941,12 @@ final class EngagementController extends Controller
         ]);
 
         $requestedStatus = (string) ($data['status'] ?? '');
-        if (($data['type'] ?? null) === 'rehearsal' && $request->user()->role !== 'director') {
+        if (($data['type'] ?? null) === 'rehearsal' && ! $request->user()->isDirectorOrEvaluator()) {
             return response()->json(['message' => 'Only directors can create rehearsals.'], 403);
         }
         if ($requestedStatus === 'scheduled' && $before['status'] !== 'scheduled') {
             $expectedRoles = match ($before['status']) {
-                'pending_director_approval' => ['director'],
+                'pending_director_approval' => Roles::DIRECTOR_LEVEL,
                 'pending_admin_approval' => ['cultural_arts_head'],
                 default => null,
             };
@@ -948,7 +960,7 @@ final class EngagementController extends Controller
 
         if ($requestedStatus === 'rejected') {
             $expectedRoles = match ($before['status']) {
-                'pending_director_approval' => ['director'],
+                'pending_director_approval' => Roles::DIRECTOR_LEVEL,
                 'pending_admin_approval' => ['cultural_arts_head'],
                 default => null,
             };
@@ -1244,7 +1256,8 @@ final class EngagementController extends Controller
 
     private function canDirectorAccess(Request $request, Engagement $engagement): bool
     {
-        if ((string) $request->user()->role !== 'director') {
+        // Evaluators act as directors for every talent group, so they are never restricted to one.
+        if (! $request->user()->isDirectorOrEvaluator() || $request->user()->isEvaluator()) {
             return true;
         }
 
@@ -1296,7 +1309,7 @@ final class EngagementController extends Controller
             return true;
         }
 
-        if ($role === 'director') {
+        if ($actor->isDirectorOrEvaluator()) {
             return $this->canDirectorAccess($request, $engagement);
         }
 

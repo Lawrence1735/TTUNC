@@ -11,6 +11,7 @@ use App\Models\Trainee;
 use App\Models\UniformPiece;
 use App\Models\User;
 use App\Services\NotificationService;
+use App\Support\Roles;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -76,6 +77,7 @@ class ProductController extends Controller
         unset($data['pieces']);
 
         $user = $request->user();
+        // Evaluators skip this branch and file the record under the payload's talent_group.
         if ($user && $user->role === 'director') {
             abort_if(trim((string) $user->talent_group) === '', 403, 'A talent group is required to manage inventory.');
             $data['talent_group'] = $user->talent_group;
@@ -741,7 +743,7 @@ class ProductController extends Controller
         $actorId = (int) ($actor?->id ?? 0);
         $actorRole = (string) ($actor?->role ?? '');
 
-        $productQuery = in_array($actorRole, ['director', 'ssfgo', 'cultural_arts_head'], true)
+        $productQuery = in_array($actorRole, [...Roles::DIRECTOR_LEVEL, Roles::SSFGO, Roles::CULTURAL_ARTS_HEAD], true)
             ? $this->managedProductsQuery($request)
             : Product::query()->where('assigned_to', $actorId);
         $product = $productQuery->with('assignedTo')->findOrFail($id);
@@ -751,7 +753,7 @@ class ProductController extends Controller
             return response()->json(['message' => 'This item is not currently assigned.'], 422);
         }
 
-        $isManager = in_array($actorRole, ['director', 'ssfgo', 'cultural_arts_head'], true);
+        $isManager = in_array($actorRole, [...Roles::DIRECTOR_LEVEL, Roles::SSFGO, Roles::CULTURAL_ARTS_HEAD], true);
         if (! $isManager && $actorId !== $assignedUserId) {
             return response()->json(['message' => 'You can only cancel return request for your assigned items.'], 403);
         }
@@ -988,7 +990,7 @@ class ProductController extends Controller
         $remarks = trim((string) ($data['remarks'] ?? ''));
         $reason = trim((string) ($data['reason'] ?? ''));
 
-        if (in_array($action, ['request_disposal', 'dispose'], true) && $request->user()->role !== 'director') {
+        if (in_array($action, ['request_disposal', 'dispose'], true) && ! $request->user()->isDirectorOrEvaluator()) {
             return response()->json(['message' => 'Only directors can approve or record inventory disposal.'], 403);
         }
 
@@ -1211,7 +1213,7 @@ class ProductController extends Controller
     {
         $actor = $request->user();
         $actorId = (int) ($actor?->id ?? 0);
-        $isManager = in_array((string) ($actor?->role ?? ''), ['director', 'ssfgo', 'cultural_arts_head'], true);
+        $isManager = in_array((string) ($actor?->role ?? ''), [...Roles::DIRECTOR_LEVEL, Roles::SSFGO, Roles::CULTURAL_ARTS_HEAD], true);
 
         $product = ($isManager ? $this->managedProductsQuery($request) : Product::query())
             ->with('assignedTo')
@@ -1277,7 +1279,7 @@ class ProductController extends Controller
     {
         $actor = $request->user();
         $actorId = (int) ($actor?->id ?? 0);
-        $isManager = in_array((string) ($actor?->role ?? ''), ['director', 'ssfgo', 'cultural_arts_head'], true);
+        $isManager = in_array((string) ($actor?->role ?? ''), [...Roles::DIRECTOR_LEVEL, Roles::SSFGO, Roles::CULTURAL_ARTS_HEAD], true);
 
         $product = ($isManager ? $this->managedProductsQuery($request) : Product::query())
             ->with('assignedTo')
@@ -1341,7 +1343,7 @@ class ProductController extends Controller
         $withScholar = (bool) $product->assigned_to && $piece->returned_at === null;
         $lockedForReturn = $withScholar && $piece->return_requested_at === null;
 
-        if (in_array($action, ['request_disposal', 'dispose'], true) && $request->user()->role !== 'director') {
+        if (in_array($action, ['request_disposal', 'dispose'], true) && ! $request->user()->isDirectorOrEvaluator()) {
             return response()->json(['message' => 'Only directors can approve or record inventory disposal.'], 403);
         }
 
@@ -1642,7 +1644,7 @@ class ProductController extends Controller
     private function visibleProductsQuery(Request $request)
     {
         $user = $request->user();
-        if (in_array((string) ($user?->role ?? ''), ['ssfgo', 'cultural_arts_head', 'director'], true)) {
+        if (in_array((string) ($user?->role ?? ''), [...Roles::DIRECTOR_LEVEL, Roles::SSFGO, Roles::CULTURAL_ARTS_HEAD], true)) {
             return $this->managedProductsQuery($request);
         }
 
@@ -1654,25 +1656,28 @@ class ProductController extends Controller
         $query = Product::query();
         $user = $request->user();
 
-        if ($user?->role === 'director') {
-            $talentGroup = trim((string) $user->talent_group);
+        if ($user?->isDirectorOrEvaluator()) {
+            // An evaluator's group is null: no group filter and no per-group type restriction.
+            $talentGroup = $user->isEvaluator() ? null : trim((string) $user->talent_group);
             if ($talentGroup === '') {
                 return $query->whereRaw('1 = 0');
             }
 
-            $query->forTalentGroup($talentGroup);
-            $allowedTypes = match (strtolower($talentGroup)) {
-                'marching-band' => ['uniform', 'instrument'],
-                'glee-club' => ['uniform'],
-                'majorettes' => ['uniform', 'accessory'],
-                'dance-club' => [],
-                default => null,
-            };
-            if ($allowedTypes !== null) {
-                if ($allowedTypes === []) {
-                    $query->whereRaw('1 = 0');
-                } else {
-                    $query->whereIn('type', $allowedTypes);
+            if ($talentGroup !== null) {
+                $query->forTalentGroup($talentGroup);
+                $allowedTypes = match (strtolower($talentGroup)) {
+                    'marching-band' => ['uniform', 'instrument'],
+                    'glee-club' => ['uniform'],
+                    'majorettes' => ['uniform', 'accessory'],
+                    'dance-club' => [],
+                    default => null,
+                };
+                if ($allowedTypes !== null) {
+                    if ($allowedTypes === []) {
+                        $query->whereRaw('1 = 0');
+                    } else {
+                        $query->whereIn('type', $allowedTypes);
+                    }
                 }
             }
         }

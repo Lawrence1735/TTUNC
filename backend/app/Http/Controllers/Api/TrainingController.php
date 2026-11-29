@@ -11,6 +11,7 @@ use App\Models\AttendanceRecord;
 use App\Models\Evaluation;
 use App\Models\EvaluationRevision;
 use App\Models\Scholarship;
+use App\Models\TalentGroup;
 use App\Models\Trainee;
 use App\Models\TrainingAttendanceExcuse;
 use App\Models\TrainingSession;
@@ -21,6 +22,7 @@ use App\Services\ScheduleConflictService;
 use App\Services\ScholarshipRenewalAttendance;
 use App\Services\ScholarshipRenewalEligibility;
 use App\Services\WorkflowTransitionService;
+use App\Support\Roles;
 use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -66,10 +68,10 @@ final class TrainingController extends Controller
         $includeScholars = $request->boolean('include_scholars', false);
 
         if ($includeScholars) {
-            abort_unless(in_array($request->user()->role, ['director', 'ssfgo', 'cultural_arts_head'], true), Response::HTTP_FORBIDDEN);
+            abort_unless(in_array($request->user()->role, [...Roles::DIRECTOR_LEVEL, Roles::SSFGO, Roles::CULTURAL_ARTS_HEAD], true), Response::HTTP_FORBIDDEN);
         }
  
-        if ($request->user()->role === 'director') {
+        if ($request->user()->isDirectorOrEvaluator()) {
             $query->whereHas('user', function ($q) use ($request, $includeScholars) {
                 $q->forTalentGroup($this->directorTalentGroup($request->user()));
 
@@ -104,7 +106,7 @@ final class TrainingController extends Controller
     public function syncScholarTrainees(Request $request): JsonResponse
     {
         $this->authorizeTrainingRead($request);
-        abort_unless(in_array($request->user()->role, ['director', 'ssfgo', 'cultural_arts_head'], true), Response::HTTP_FORBIDDEN);
+        abort_unless(in_array($request->user()->role, [...Roles::DIRECTOR_LEVEL, Roles::SSFGO, Roles::CULTURAL_ARTS_HEAD], true), Response::HTTP_FORBIDDEN);
 
         $this->ensureScholarTraineeProfiles($request);
 
@@ -119,7 +121,7 @@ final class TrainingController extends Controller
             ->select('id')
             ->where('role', 'scholar');
 
-        if ($actor->role === 'director') {
+        if ($actor->isDirectorOrEvaluator()) {
             $scholarQuery->forTalentGroup($this->directorTalentGroup($actor));
         } elseif (in_array($actor->role, ['student', 'trainee', 'scholar'], true)) {
             $scholarQuery->whereKey((int) $actor->id);
@@ -543,12 +545,12 @@ final class TrainingController extends Controller
         $traineeId = $isPersonalView
             ? (int) (Trainee::query()->where('user_id', $actor->id)->value('id') ?? 0)
             : null;
-        $group = in_array($actor->role, ['director', 'student', 'trainee', 'scholar'], true)
-            ? trim((string) $actor->talent_group)
+        $group = in_array($actor->role, [...Roles::DIRECTOR_LEVEL, 'student', 'trainee', 'scholar'], true)
+            ? ($actor->isDirectorOrEvaluator() ? $this->directorTalentGroup($actor) : trim((string) $actor->talent_group))
             : null;
 
         if ($group !== null) {
-            if ($actor->role === 'director') {
+            if ($actor->isDirectorOrEvaluator()) {
                 abort_unless($group !== '', Response::HTTP_FORBIDDEN);
             }
             $sessions = TrainingSession::query()
@@ -567,7 +569,7 @@ final class TrainingController extends Controller
             ->values();
 
         $attendanceQuery = AttendanceRecord::query()->whereIn(DB::raw('DATE(session_date)'), $dateKeys);
-        if ($actor->role === 'director') {
+        if ($actor->isDirectorOrEvaluator()) {
             $attendanceQuery->whereHas(
                 'trainee.user',
                 fn ($query) => $query->forTalentGroup($group)
@@ -611,9 +613,7 @@ final class TrainingController extends Controller
             'session_date' => ['required', 'date'],
             'no_practice' => ['sometimes', 'boolean'],
         ]);
-        $group = $request->user()->role === 'director'
-            ? trim((string) $request->user()->talent_group)
-            : '*';
+        $group = $this->attendanceWriteGroup($request);
 
         abort_unless($group !== '', Response::HTTP_FORBIDDEN);
 
@@ -639,7 +639,7 @@ final class TrainingController extends Controller
         $this->authorizeTrainingRead($request);
         $query = AttendanceRecord::with('trainee.user');
  
-        if ($request->user()->role === 'director') {
+        if ($request->user()->isDirectorOrEvaluator()) {
             $query->whereHas('trainee.user', fn($q2) => $q2->forTalentGroup($this->directorTalentGroup($request->user())));
         } elseif (in_array($request->user()->role, ['student', 'trainee', 'scholar'], true)) {
             $traineeId = Trainee::query()->where('user_id', $request->user()->id)->value('id');
@@ -676,7 +676,7 @@ final class TrainingController extends Controller
             'records.*.status'     => ['required', 'in:present,absent,unmarked'],
         ]);
 
-        if ($request->user()->role === 'director' && Carbon::parse((string) $data['session_date'])->toDateString() !== today()->toDateString()) {
+        if ($request->user()->isDirectorOrEvaluator() && Carbon::parse((string) $data['session_date'])->toDateString() !== today()->toDateString()) {
             return response()->json(['message' => 'Attendance can only be recorded on the day of the rehearsal.'], 422);
         }
 
@@ -691,9 +691,7 @@ final class TrainingController extends Controller
             ->get()
             ->keyBy('id');
 
-        $group = $request->user()->role === 'director'
-            ? trim((string) $request->user()->talent_group)
-            : '*';
+        $group = $this->attendanceWriteGroup($request);
         abort_unless($group !== '', Response::HTTP_FORBIDDEN);
         $affectedUserIds = [];
         $skippedTraineeIds = [];
@@ -714,6 +712,10 @@ final class TrainingController extends Controller
                 $trainee = $eligibleTrainees->get($traineeId);
                 abort_unless($trainee !== null, Response::HTTP_UNPROCESSABLE_ENTITY);
                 $this->authorizeTrainee($request, $trainee, true);
+                // An evaluator's session is stamped with the named group, so every trainee in it must belong to that group.
+                if ($request->user()->isEvaluator()) {
+                    abort_unless($trainee->user?->talent_group === $group, Response::HTTP_UNPROCESSABLE_ENTITY);
+                }
                 $eligibleFrom = $trainee?->user?->role === 'scholar'
                     ? ($trainee?->became_scholar_at ?? $trainee?->date_joined)
                     : $trainee?->date_joined;
@@ -771,11 +773,12 @@ final class TrainingController extends Controller
         $request->validate([
             'sessionDate' => ['sometimes'],
         ]);
+        $group = $this->attendanceScopeGroup($request);
 
         $query = AttendanceRecord::query()->whereDate('session_date', $sessionDate);
 
-        if ($request->user()->role === 'director') {
-            $query->whereHas('trainee.user', fn($q2) => $q2->forTalentGroup($this->directorTalentGroup($request->user())));
+        if ($request->user()->isDirectorOrEvaluator()) {
+            $query->whereHas('trainee.user', fn($q2) => $q2->forTalentGroup($group));
         } elseif (in_array($request->user()->role, ['student', 'trainee', 'scholar'], true)) {
             $traineeId = Trainee::query()->where('user_id', $request->user()->id)->value('id');
             if ($traineeId) {
@@ -789,10 +792,6 @@ final class TrainingController extends Controller
             'trainee_id' => $row->trainee_id,
         ])->all();
         $affectedUserIds = $this->resolveAttendanceUserIds($rows);
-        $group = $request->user()->role === 'director'
-            ? trim((string) $request->user()->talent_group)
-            : null;
-
         [$deleted, $deletedSessions] = DB::transaction(function () use ($query, $sessionDate, $group): array {
             $deletedRecords = $query->delete();
             $sessionQuery = TrainingSession::query()->whereDate('session_date', $sessionDate);
@@ -826,10 +825,11 @@ final class TrainingController extends Controller
     public function clearAttendance(Request $request): JsonResponse
     {
         $this->authorizeTrainingRead($request);
+        $group = $this->attendanceScopeGroup($request);
         $query = AttendanceRecord::query();
 
-        if ($request->user()->role === 'director') {
-            $query->whereHas('trainee.user', fn($q2) => $q2->forTalentGroup($this->directorTalentGroup($request->user())));
+        if ($request->user()->isDirectorOrEvaluator()) {
+            $query->whereHas('trainee.user', fn($q2) => $q2->forTalentGroup($group));
         } elseif (in_array($request->user()->role, ['student', 'trainee', 'scholar'], true)) {
             $traineeId = Trainee::query()->where('user_id', $request->user()->id)->value('id');
             if ($traineeId) {
@@ -844,9 +844,6 @@ final class TrainingController extends Controller
         ])->all();
         $affectedUserIds = $this->resolveAttendanceUserIds($rows);
 
-        $group = $request->user()->role === 'director'
-            ? trim((string) $request->user()->talent_group)
-            : null;
         [$deleted, $deletedSessions] = DB::transaction(function () use ($query, $group): array {
             $deletedRecords = $query->delete();
             $sessionQuery = TrainingSession::query();
@@ -914,7 +911,7 @@ final class TrainingController extends Controller
         $this->authorizeTrainingRead($request);
         $query = Evaluation::with('trainee.user', 'trainee.application', 'evaluator');
  
-        if ($request->user()->role === 'director') {
+        if ($request->user()->isDirectorOrEvaluator()) {
             $query->whereHas('trainee.user', fn($q) => $q->forTalentGroup($this->directorTalentGroup($request->user())));
         } elseif (in_array($request->user()->role, ['student', 'trainee', 'scholar'], true)) {
             $traineeId = Trainee::query()->where('user_id', $request->user()->id)->value('id');
@@ -1337,7 +1334,7 @@ final class TrainingController extends Controller
     ): ?JsonResponse
     {
         $actor = $request->user();
-        if ((string) $actor->role !== 'director') {
+        if (! $actor->isDirectorOrEvaluator()) {
             return response()->json(['message' => 'Only the talent group director can submit a renewal evaluation.'], Response::HTTP_FORBIDDEN);
         }
 
@@ -1490,7 +1487,7 @@ final class TrainingController extends Controller
         $actor = $request->user();
         $query = TrainingAttendanceExcuse::query()->with(['trainee.user:id,name,email']);
 
-        if ($actor->role === 'director') {
+        if ($actor->isDirectorOrEvaluator()) {
             $query->whereHas('trainee.user', fn ($q) => $q->forTalentGroup($this->directorTalentGroup($actor)));
         } elseif (in_array($actor->role, ['student', 'trainee', 'scholar'], true)) {
             $traineeId = Trainee::query()->where('user_id', $actor->id)->value('id');
@@ -1653,11 +1650,58 @@ final class TrainingController extends Controller
 
     private function authorizeTrainingRead(Request $request): void
     {
+        $user = $request->user();
+
         abort_unless(
-            in_array($request->user()->role, ['ssfgo', 'cultural_arts_head', 'director', 'scholar', 'student', 'trainee'], true)
-                && ($request->user()->role !== 'director' || trim((string) $request->user()->talent_group) !== ''),
+            in_array($user->role, [...Roles::DIRECTOR_LEVEL, Roles::SSFGO, Roles::CULTURAL_ARTS_HEAD, 'scholar', 'student', 'trainee'], true)
+                && (! $user->isDirectorOrEvaluator() || $user->canManageTalentGroup($user->talent_group)),
             Response::HTTP_FORBIDDEN,
         );
+    }
+
+    /**
+     * Group stamped on attendance sessions written by this request.
+     * Directors use their own group, SSFGO and Cultural Arts heads keep the '*' group.
+     */
+    private function attendanceWriteGroup(Request $request): string
+    {
+        $user = $request->user();
+
+        if ($user->isEvaluator()) {
+            return $this->evaluatorAttendanceGroup($request);
+        }
+
+        return $user->role === 'director' ? trim((string) $user->talent_group) : '*';
+    }
+
+    /**
+     * Group that scopes an attendance delete or clear. Null means no group filter.
+     */
+    private function attendanceScopeGroup(Request $request): ?string
+    {
+        $user = $request->user();
+
+        if ($user->isEvaluator()) {
+            return $this->evaluatorAttendanceGroup($request);
+        }
+
+        return $user->isDirectorOrEvaluator() ? $this->directorTalentGroup($user) : null;
+    }
+
+    /**
+     * An evaluator has no talent group of their own, so each attendance action must name one.
+     */
+    private function evaluatorAttendanceGroup(Request $request): string
+    {
+        $group = trim((string) $request->input('talent_group'));
+
+        if ($group === '' || ! TalentGroup::query()->where('slug', $group)->exists()) {
+            throw ValidationException::withMessages([
+                'talent_group' => ['Choose a valid talent group for this attendance action.'],
+            ]);
+        }
+
+        return $group;
     }
 
     private function authorizeTrainee(Request $request, Trainee $trainee, bool $write = false): void
@@ -1666,21 +1710,20 @@ final class TrainingController extends Controller
         $role = (string) $actor->role;
 
         if ($write) {
-            abort_unless(in_array($role, ['ssfgo', 'cultural_arts_head', 'director'], true), Response::HTTP_FORBIDDEN);
+            abort_unless(in_array($role, [...Roles::DIRECTOR_LEVEL, Roles::SSFGO, Roles::CULTURAL_ARTS_HEAD], true), Response::HTTP_FORBIDDEN);
         }
 
-        if (in_array($role, ['ssfgo', 'cultural_arts_head'], true)) {
+        if (in_array($role, [Roles::SSFGO, Roles::CULTURAL_ARTS_HEAD], true)) {
             return;
         }
 
-        if ($role === 'director') {
-            $talentGroup = trim((string) $actor->talent_group);
+        if ($actor->isDirectorOrEvaluator()) {
+            $talentGroup = $this->directorTalentGroup($actor);
             abort_unless(
-                $talentGroup !== ''
-                    && User::query()
-                        ->whereKey((int) $trainee->user_id)
-                        ->forTalentGroup($talentGroup)
-                        ->exists(),
+                User::query()
+                    ->whereKey((int) $trainee->user_id)
+                    ->forTalentGroup($talentGroup)
+                    ->exists(),
                 Response::HTTP_FORBIDDEN,
             );
             return;

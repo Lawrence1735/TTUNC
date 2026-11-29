@@ -17,6 +17,7 @@ use App\Services\ScheduleConflictService;
 use App\Services\ScholarshipRenewalEligibility;
 use App\Services\SemesterService;
 use App\Services\WorkflowTransitionService;
+use App\Support\Roles;
 use DomainException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
@@ -42,7 +43,7 @@ final class ScholarshipContractController extends Controller
     public function index(Request $request): JsonResponse
     {
         $actor = $request->user();
-        if (! in_array((string) $actor->role, ['director', 'evaluator', 'ssfgo', 'cultural_arts_head', 'scholar', 'trainee'], true)) {
+        if (! in_array((string) $actor->role, [...Roles::DIRECTOR_LEVEL, 'ssfgo', 'cultural_arts_head', 'scholar', 'trainee'], true)) {
             return response()->json(['message' => 'You are not authorized to view scholarship contracts.'], Response::HTTP_FORBIDDEN);
         }
 
@@ -873,7 +874,7 @@ final class ScholarshipContractController extends Controller
         $actor = $request->user();
         $allowed = match ((string) $actor->role) {
             'scholar', 'trainee' => (int) $contract->user_id === (int) $actor->id,
-            'director' => $this->canDirectorManage($actor, $contract),
+            Roles::DIRECTOR, Roles::EVALUATOR => $this->canDirectorManage($actor, $contract),
             'ssfgo', 'cultural_arts_head' => true,
             default => false,
         };

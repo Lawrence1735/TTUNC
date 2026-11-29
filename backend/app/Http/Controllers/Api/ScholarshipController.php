@@ -13,6 +13,7 @@ use App\Models\Trainee;
 use App\Models\User;
 use App\Services\NotificationService;
 use App\Services\WorkflowTransitionService;
+use App\Support\Roles;
 use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -90,7 +91,7 @@ final class ScholarshipController extends Controller
         $rows = Scholarship::query()
             ->with(['user.trainee.application', 'user.talentGroup', 'evaluation.trainee.user'])
             ->whereHas('evaluation', fn ($query) => $query->where('evaluation_type', 'trainee_final'))
-            ->when($request->user()->role === 'director', fn ($query) => $query->whereHas(
+            ->when($request->user()->isDirectorOrEvaluator(), fn ($query) => $query->whereHas(
                 'user',
                 fn ($userQuery) => $userQuery->forTalentGroup($this->directorTalentGroup($request->user()))
             ))
@@ -162,11 +163,12 @@ final class ScholarshipController extends Controller
             'evaluation.trainee.application',
         ]);
 
-        if (in_array($request->user()->role, ['director', 'ssfgo', 'cultural_arts_head'], true)) {
+        if (in_array($request->user()->role, [...Roles::DIRECTOR_LEVEL, Roles::SSFGO, Roles::CULTURAL_ARTS_HEAD], true)) {
             // Promotion scholarships have their own SSFGO queue (indexPromotions).
             $query->whereDoesntHave('evaluation', fn ($evaluationQuery) => $evaluationQuery->where('evaluation_type', 'trainee_final'));
 
-            if ($request->user()->role === 'director') {
+            if ($request->user()->isDirectorOrEvaluator()) {
+                // directorTalentGroup() returns null for evaluators, so they are not group-scoped.
                 $talentGroup = $this->directorTalentGroup($request->user());
                 $query->whereHas('user', function ($userQuery) use ($talentGroup): void {
                     $userQuery->forTalentGroup($talentGroup);
@@ -456,11 +458,11 @@ final class ScholarshipController extends Controller
 
     private function canAccessRenewal(User $actor, Scholarship $renewal): bool
     {
-        if (in_array((string) $actor->role, ['ssfgo', 'cultural_arts_head'], true)) {
+        if (in_array((string) $actor->role, ['ssfgo', 'cultural_arts_head'], true) || $actor->isEvaluator()) {
             return true;
         }
 
-        if ((string) $actor->role !== 'director') {
+        if (! $actor->isDirectorOrEvaluator()) {
             return (int) $renewal->user_id === (int) $actor->id;
         }
 
