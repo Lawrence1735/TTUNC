@@ -1065,8 +1065,7 @@ final class AuthController extends Controller
     public function switchTalentGroup(Request $request): JsonResponse
     {
         $user = $request->user();
-        if ((string) $user->role !== 'director') {
-            return response()->json(['message' => 'Unauthorized.'], Response::HTTP_FORBIDDEN);
+        if (! $user->isDirectorOrEvaluator()) {
         }
 
         $data = $request->validate([
@@ -1421,6 +1420,9 @@ final class AuthController extends Controller
         $groups = Schema::hasTable('user_talent_groups')
             ? $user->userTalentGroups()->pluck('talent_group')->all()
             : [];
+        if ($user->isEvaluator() && Schema::hasTable('talent_groups')) {
+            $groups = array_merge($groups, DB::table('talent_groups')->orderBy('id')->pluck('slug')->all());
+        }
         if (is_string($user->talent_group) && $user->talent_group !== '') {
             $groups[] = $user->talent_group;
         }

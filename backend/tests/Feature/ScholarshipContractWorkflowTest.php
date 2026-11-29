@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Models\ScholarshipContract;
 use App\Models\Trainee;
 use App\Models\User;
+use App\Services\NotificationService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
@@ -1271,5 +1272,81 @@ final class ScholarshipContractWorkflowTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.user_id', $scholar->id);
+    }
+
+    public function test_evaluator_requests_and_sees_scholars_across_talent_groups(): void
+    {
+        $evaluator = $this->makeUser('evaluator', null);
+        $bandScholar = $this->makeUser('scholar', 'marching-band');
+        $gleeScholar = $this->makeUser('scholar', 'glee-club');
+
+        Sanctum::actingAs($evaluator);
+        $this->postJson('/api/v1/scholarship/contracts', [
+            'scholar_ids' => [$bandScholar->id, $gleeScholar->id],
+            'semester' => '1st Semester',
+            'year' => 2026,
+        ])->assertCreated();
+
+        $this->getJson('/api/v1/scholarship/contracts')
+            ->assertOk()
+            ->assertJsonCount(2, 'data');
+    }
+
+    public function test_director_contract_list_stays_limited_to_their_talent_group(): void
+    {
+        $evaluator = $this->makeUser('evaluator', null);
+        $director = $this->makeUser('director', 'marching-band');
+        $bandScholar = $this->makeUser('scholar', 'marching-band');
+        $gleeScholar = $this->makeUser('scholar', 'glee-club');
+        $this->requestContract($director, $bandScholar);
+        $this->requestContract($evaluator, $gleeScholar);
+
+        Sanctum::actingAs($director);
+        $this->getJson('/api/v1/scholarship/contracts')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.user_id', $bandScholar->id);
+    }
+
+    public function test_evaluator_receives_director_notifications_once_across_groups(): void
+    {
+        $evaluator = $this->makeUser('evaluator', null);
+        $bandDirector = $this->makeUser('director', 'marching-band');
+        $gleeDirector = $this->makeUser('director', 'glee-club');
+        $notifications = app(NotificationService::class);
+
+        $notifications->notifyRoles(['director'], 'Band only', 'Message', 'general', null, null, 'marching-band');
+        $notifications->notifyRoles(['director', 'evaluator'], 'Both roles', 'Message', 'general');
+
+        $countFor = fn (User $user, string $title): int => DB::table('notifications')
+            ->where('user_id', $user->id)->where('title', $title)->count();
+
+        $this->assertSame(1, $countFor($evaluator, 'Band only'));
+        $this->assertSame(1, $countFor($bandDirector, 'Band only'));
+        $this->assertSame(0, $countFor($gleeDirector, 'Band only'));
+        $this->assertSame(1, $countFor($evaluator, 'Both roles'));
+    }
+
+    public function test_evaluator_sees_every_talent_group_and_can_switch_to_any(): void
+    {
+        DB::table('talent_groups')->insert([
+            ['slug' => 'marching-band', 'name' => 'Marching Band'],
+            ['slug' => 'glee-club', 'name' => 'Glee Club'],
+        ]);
+        $evaluator = $this->makeUser('evaluator', null);
+        $director = $this->makeUser('director', 'marching-band');
+
+        Sanctum::actingAs($evaluator);
+        $this->getJson('/api/v1/me')
+            ->assertOk()
+            ->assertJsonPath('talent_groups', ['marching-band', 'glee-club']);
+
+        $this->patchJson('/api/v1/me/talent-group', ['talent_group' => 'glee-club'])
+            ->assertOk()
+            ->assertJsonPath('talent_group', 'glee-club');
+
+        Sanctum::actingAs($director);
+        $this->patchJson('/api/v1/me/talent-group', ['talent_group' => 'glee-club'])
+            ->assertForbidden();
     }
 }

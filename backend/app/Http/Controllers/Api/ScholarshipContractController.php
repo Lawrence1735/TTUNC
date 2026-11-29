@@ -42,7 +42,7 @@ final class ScholarshipContractController extends Controller
     public function index(Request $request): JsonResponse
     {
         $actor = $request->user();
-        if (! in_array((string) $actor->role, ['director', 'ssfgo', 'cultural_arts_head', 'scholar', 'trainee'], true)) {
+        if (! in_array((string) $actor->role, ['director', 'evaluator', 'ssfgo', 'cultural_arts_head', 'scholar', 'trainee'], true)) {
             return response()->json(['message' => 'You are not authorized to view scholarship contracts.'], Response::HTTP_FORBIDDEN);
         }
 
@@ -52,8 +52,8 @@ final class ScholarshipContractController extends Controller
 
         if (in_array((string) $actor->role, ['scholar', 'trainee'], true)) {
             $query->where('user_id', $actor->id);
-        } elseif ($actor->role === 'director') {
-            $query->whereIn('user_id', $this->scholarIdsInGroup((string) $actor->talent_group));
+        } elseif ($actor->isDirectorOrEvaluator()) {
+            $query->whereIn('user_id', $this->scholarIdsInGroup($this->actorTalentGroup($actor)));
         }
 
         $contracts = $this->withGradeFlags($query->get());
@@ -65,7 +65,7 @@ final class ScholarshipContractController extends Controller
     public function store(Request $request): JsonResponse
     {
         $actor = $request->user();
-        if ($actor->role !== 'director') {
+        if (! $actor->isDirectorOrEvaluator()) {
             return response()->json(['message' => 'Only directors can request scholarship grades.'], Response::HTTP_FORBIDDEN);
         }
 
@@ -76,7 +76,7 @@ final class ScholarshipContractController extends Controller
             'year' => ['required', 'integer', 'min:2000', 'max:2100'],
         ]);
 
-        $talentGroup = trim((string) $actor->talent_group);
+        $talentGroup = $this->actorTalentGroup($actor);
         if ($talentGroup === '') {
             return response()->json(['message' => 'Your account is not assigned to a talent group.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
@@ -132,7 +132,7 @@ final class ScholarshipContractController extends Controller
             $this->notifications->notifyRoles(
                 ['ssfgo'],
                 'Scholarship grades requested',
-                $talentGroup . ' requested grades for ' . count($created) . ' scholar(s) for ' . $data['semester'] . ' ' . $data['year'] . '.',
+                ($talentGroup ?? 'An evaluator') . ' requested grades for ' . count($created) . ' scholar(s) for ' . $data['semester'] . ' ' . $data['year'] . '.',
                 'request',
                 (string) $created[0]->id,
                 '/dashboard?view=scholarship',
@@ -301,7 +301,7 @@ final class ScholarshipContractController extends Controller
     public function scheduleScholar(Request $request): JsonResponse
     {
         $actor = $request->user();
-        if ($actor->role !== 'director') {
+        if (! $actor->isDirectorOrEvaluator()) {
             return response()->json(['message' => 'Only directors can schedule evaluations.'], Response::HTTP_FORBIDDEN);
         }
 
@@ -311,7 +311,7 @@ final class ScholarshipContractController extends Controller
             'year' => ['required', 'integer', 'min:2000', 'max:2100'],
         ]);
 
-        $scholarId = $this->scholarIdsInGroup((string) $actor->talent_group, [(int) $data['user_id']]);
+        $scholarId = $this->scholarIdsInGroup($this->actorTalentGroup($actor), [(int) $data['user_id']]);
         if ($scholarId === []) {
             return response()->json(['message' => 'You can only schedule evaluations for scholars in your talent group.'], Response::HTTP_FORBIDDEN);
         }
@@ -438,8 +438,7 @@ final class ScholarshipContractController extends Controller
     /** Evaluation bookings on one day, so the director's picker can show which 15-minute slots are taken. */
     public function bookedSlots(Request $request): JsonResponse
     {
-        if ($request->user()->role !== 'director') {
-            return response()->json(['message' => 'Only directors can view evaluation slots.'], Response::HTTP_FORBIDDEN);
+        if (! $request->user()->isDirectorOrEvaluator()) {
         }
 
         $data = $request->validate([
@@ -920,17 +919,23 @@ final class ScholarshipContractController extends Controller
 
     private function canDirectorManage(User $actor, ScholarshipContract $contract): bool
     {
-        return $actor->role === 'director'
-            && $this->scholarIdsInGroup((string) $actor->talent_group, [(int) $contract->user_id]) !== [];
+        return $actor->isDirectorOrEvaluator()
+            && $this->scholarIdsInGroup($this->actorTalentGroup($actor), [(int) $contract->user_id]) !== [];
+    }
+
+    /** Null for an evaluator, which lifts the talent-group filter; otherwise the actor's own group. */
+    private function actorTalentGroup(User $actor): ?string
+    {
+        return $actor->isEvaluator() ? null : trim((string) $actor->talent_group);
     }
 
     /**
      * @param  array<int>|null  $onlyIds
      * @return array<int>
      */
-    private function scholarIdsInGroup(string $talentGroup, ?array $onlyIds = null): array
+    private function scholarIdsInGroup(?string $talentGroup, ?array $onlyIds = null): array
     {
-        if (trim($talentGroup) === '') {
+        if ($talentGroup !== null && trim($talentGroup) === '') {
             return [];
         }
 

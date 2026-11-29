@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Models\User;
 use App\Models\UserNotification;
+use App\Support\Roles;
 
 final class NotificationService
 {
@@ -45,19 +46,44 @@ final class NotificationService
         ?string $talentGroup = null,
         ?int $excludeUserId = null,
     ): void {
-        $query = User::query()->whereIn('role', $roles);
+        $roles = $this->expandDirectorRoles($roles);
+        $directorRoles = array_values(array_diff($roles, [Roles::EVALUATOR]));
 
-        if ($talentGroup !== null && $talentGroup !== '') {
-            $query->forTalentGroup($talentGroup);
-        }
+        // Evaluators are directors of every group, so they bypass the talent-group filter.
+        $query = User::query()->where(function ($q) use ($roles, $directorRoles, $talentGroup): void {
+            $q->where(function ($scoped) use ($directorRoles, $talentGroup): void {
+                $scoped->whereIn('role', $directorRoles);
+                if ($talentGroup !== null && $talentGroup !== '') {
+                    $scoped->forTalentGroup($talentGroup);
+                }
+            });
+            if (in_array(Roles::EVALUATOR, $roles, true)) {
+                $q->orWhere('role', Roles::EVALUATOR);
+            }
+        });
 
         if ($excludeUserId !== null) {
             $query->where('id', '!=', $excludeUserId);
         }
 
-        $userIds = $query->pluck('id')->all();
+        $userIds = $query->pluck('id')->unique()->values()->all();
 
         $this->notifyUserIds($userIds, $title, $message, $type, $relatedId, $actionUrl);
+    }
+
+    /**
+     * A `director` recipient also reaches evaluators, who act as directors of every group.
+     *
+     * @param  array<int,string>  $roles
+     * @return array<int,string>
+     */
+    private function expandDirectorRoles(array $roles): array
+    {
+        if (in_array(Roles::DIRECTOR, $roles, true)) {
+            $roles[] = Roles::EVALUATOR;
+        }
+
+        return array_values(array_unique($roles));
     }
 
     /**
@@ -74,11 +100,20 @@ final class NotificationService
         ?string $actionUrl = null,
         ?int $excludeUserId = null,
     ): void {
-        $query = User::query()->whereIn('role', $roles);
+        $roles = $this->expandDirectorRoles($roles);
+        $directorRoles = array_values(array_diff($roles, [Roles::EVALUATOR]));
 
-        if (is_array($talentGroups) && count($talentGroups) > 0) {
-            $query->forTalentGroups($talentGroups);
-        }
+        $query = User::query()->where(function ($q) use ($roles, $directorRoles, $talentGroups): void {
+            $q->where(function ($scoped) use ($directorRoles, $talentGroups): void {
+                $scoped->whereIn('role', $directorRoles);
+                if (is_array($talentGroups) && count($talentGroups) > 0) {
+                    $scoped->forTalentGroups($talentGroups);
+                }
+            });
+            if (in_array(Roles::EVALUATOR, $roles, true)) {
+                $q->orWhere('role', Roles::EVALUATOR);
+            }
+        });
 
         if ($excludeUserId !== null) {
             $query->where('id', '!=', $excludeUserId);

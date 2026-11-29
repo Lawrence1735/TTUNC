@@ -104,6 +104,30 @@ class User extends Authenticatable
         return $query->whereHas('talentGroup', fn (Builder $q) => $q->where('slug', $slug));
     }
 
+    public function isEvaluator(): bool
+    {
+        return $this->role === \App\Support\Roles::EVALUATOR;
+    }
+
+    public function isDirectorOrEvaluator(): bool
+    {
+        return in_array($this->role, \App\Support\Roles::DIRECTOR_LEVEL, true);
+    }
+
+    /** Evaluators manage every talent group; a director manages only their own. */
+    public function canManageTalentGroup(?string $talentGroup): bool
+    {
+        if ($this->isEvaluator()) {
+            return true;
+        }
+
+        $group = trim((string) $talentGroup);
+
+        return $this->role === \App\Support\Roles::DIRECTOR
+            && $group !== ''
+            && $group === (string) $this->talent_group;
+    }
+
     public function getTalentGroupAttribute(mixed $value): ?string
     {
         if (is_string($value) && trim($value) !== '') {

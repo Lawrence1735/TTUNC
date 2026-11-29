@@ -12,7 +12,7 @@ import {
   ApplicationFormData,
 } from "./components/PublicApplicationForm";
 import { AuthUser, authService } from "./services/authService";
-import { isAdminLikeRole } from "./constants/roles";
+import { isAdminLikeRole, isDirectorLikeRole } from "./constants/roles";
 import { toast } from "sonner";
 
 // Lazy load heavy dashboard components for better performance
@@ -32,6 +32,7 @@ const preloadDashboardBundle = (role: AuthUser['role'], trainingStatus?: AuthUse
       void import('./components/AdminDashboard');
       break;
     case 'director':
+    case 'evaluator':
       void import('./components/DirectorDashboardEnhanced');
       break;
     case 'scholar':
@@ -578,7 +579,7 @@ function AppContent() {
         return;
       }
 
-      if (requestedView === 'director' && user.role === 'director') {
+      if (requestedView === 'director' && isDirectorLikeRole(user.role)) {
         setCurrentView('director');
         return;
       }
@@ -596,9 +597,7 @@ function AppContent() {
 
     if (isAdminLikeRole(user.role)) {
       setCurrentView('admin');
-    } else if (user.role === 'director') {
-      setCurrentView('director');
-    } else if (user.role === 'scholar') {
+    } else if (isDirectorLikeRole(user.role)) {
       setCurrentView('member-profile');
     } else if (user.role === 'trainee' || isTrainingActiveStatus(user.trainingStatus)) {
       setCurrentView('training');
@@ -789,8 +788,8 @@ function AppContent() {
       console.error('✗ Announcements fetch failed:', err?.response?.status, err?.message);
     });
 
-    if (role === 'director' || isAdminLikeRole(role)) {
-      if (role !== 'director') {
+    if (isDirectorLikeRole(role) || isAdminLikeRole(role)) {
+      if (!isDirectorLikeRole(role)) {
         // Fetch users list for admin roles.
         api.get<any[]>('users').then(r => {
           const allUsers = r.data.map(u => ({
@@ -1232,8 +1231,7 @@ function AppContent() {
       else if (notification.type === 'attendance' || notification.type === 'evaluation') navigateTo('training');
       else if (notification.type === 'acceptance') navigateTo('member-profile');
       else if (notification.type === 'application') navigateTo('scholarship');
-    } else if (currentUser?.role === 'director') {
-      navigateTo('director');
+    } else if (isDirectorLikeRole(currentUser?.role)) {
     } else if (isAdminLikeRole(currentUser?.role)) {
       navigateTo('admin');
     }
@@ -1316,8 +1314,7 @@ function AppContent() {
           setCurrentPage("dashboard");
           if (isAdminLikeRole(loggedInUser.role)) {
             setCurrentView('admin');
-          } else if (loggedInUser.role === 'director') {
-            setCurrentView('director');
+          } else if (isDirectorLikeRole(loggedInUser.role)) {
           } else if (loggedInUser.role === 'scholar') {
             setCurrentView('member-profile');
           } else if (loggedInUser.role === 'trainee' || isTrainingActiveStatus(loggedInUser.trainingStatus)) {
