@@ -36,7 +36,6 @@ class ApplicationSeeder extends Seeder
                 'applicant_department'           => $a['applicant_department'],
                 'applicant_gender'               => $a['applicant_gender'],
                 'applicant_age'                  => $a['applicant_age'],
-                'applications_this_week_tracker' => 0,
                 'applied_at'                     => now()->subDays(30),
             ]);
         }
@@ -51,9 +50,8 @@ class ApplicationSeeder extends Seeder
         ];
         foreach ($pending as $a) {
             Application::create(array_merge($a, [
-                'user_id'                        => null,
-                'applications_this_week_tracker' => 0,
-                'applied_at'                     => now()->subDays(rand(1, 5)),
+                'user_id'    => null,
+                'applied_at' => now()->subDays(rand(1, 5)),
             ]));
         }
     }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
 import { Button } from './ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
@@ -13,16 +13,18 @@ interface ChapterEvaluationDialogProps {
   onOpenChange: (open: boolean) => void;
   chapterNum: number;
   traineeName: string;
-  talentGroup: string;
   onComplete: (chapterNum: number, scores: Record<string, number>, notes: string) => void;
+  attemptsUsed?: number;
+  maxAttempts?: number;
+  highestScore?: number | null;
 }
 
-const RATING_VALUES = [1, 2, 4, 5];
+const RATING_VALUES = [1, 2, 3, 4];
 const RATING_LABELS: Record<number, string> = {
-  1: 'Poor',
+  1: 'Needs Improvement',
   2: 'Fair',
-  4: 'Good',
-  5: 'Excellent',
+  3: 'Satisfactory',
+  4: 'Outstanding',
 };
 
 export function ChapterEvaluationDialog({
@@ -30,10 +32,14 @@ export function ChapterEvaluationDialog({
   onOpenChange,
   chapterNum,
   traineeName,
-  talentGroup,
   onComplete,
+  attemptsUsed = 0,
+  maxAttempts = 3,
+  highestScore = null,
 }: ChapterEvaluationDialogProps) {
-  const rubric = getChapterRubric(talentGroup, chapterNum);
+  const chapterDialogDescriptionId = `chapter-eval-description-${chapterNum}`;
+  const confirmDialogDescriptionId = `chapter-eval-confirm-description-${chapterNum}`;
+  const rubric = getChapterRubric(chapterNum);
   const [scores, setScores] = useState<Record<string, number>>({});
   const [notes, setNotes] = useState('');
   const [showConfirm, setShowConfirm] = useState(false);
@@ -41,6 +47,8 @@ export function ChapterEvaluationDialog({
   if (!rubric) return null;
 
   const allRated = rubric.criteria.every(c => scores[c.key] !== undefined);
+  const attemptsRemaining = Math.max(0, maxAttempts - attemptsUsed);
+  const hasReachedAttemptLimit = attemptsUsed >= maxAttempts;
   const avgScore = allRated
     ? (Object.values(scores).reduce((a, b) => a + b, 0) / rubric.criteria.length).toFixed(2)
     : null;
@@ -78,42 +86,51 @@ export function ChapterEvaluationDialog({
   return (
     <>
       <Dialog open={open && !showConfirm} onOpenChange={(v) => { if (!v) { setScores({}); setNotes(''); } onOpenChange(v); }}>
-        <DialogContent className="max-w-[95vw] sm:max-w-2xl max-h-[90vh] flex flex-col p-0">
+        <DialogContent aria-describedby={chapterDialogDescriptionId} className="max-w-[98vw] sm:max-w-5xl max-h-[92vh] flex flex-col p-0">
           <DialogHeader className="px-6 pt-5 pb-4 border-b shrink-0">
             <div className="flex items-center gap-2 flex-wrap">
               <Badge className="bg-[#7A1E1E] text-white text-xs">Chapter {chapterNum}</Badge>
               <DialogTitle className="text-lg">{rubric.title}</DialogTitle>
             </div>
-            <DialogDescription className="text-sm text-[#6c757d] mt-1">
+            <DialogDescription id={chapterDialogDescriptionId} className="text-sm text-[#6c757d] mt-1">
               <span className="font-medium text-[#1a1a1a]">Trainee:</span> {traineeName} &nbsp;·&nbsp;
               <span className="italic">{rubric.objective}</span>
             </DialogDescription>
+            <div className="mt-2 text-xs text-[#475569]">
+              Attempt {Math.min(attemptsUsed + 1, maxAttempts)} of {maxAttempts}
+              {highestScore !== null ? ` · Highest score: ${highestScore}/100` : ''}
+            </div>
           </DialogHeader>
 
           <div className="flex-1 overflow-y-auto px-6 py-4">
             <div className="mb-3 flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-700">
               <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-              Rate each criterion using 1 (Poor), 2 (Fair), 4 (Good), or 5 (Excellent). All criteria must be rated before submitting.
+              Rate each criterion using 1 (lowest) to 4 (highest). All criteria must be rated before submitting.
             </div>
+            {hasReachedAttemptLimit && (
+              <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                Maximum of {maxAttempts} attempts reached for this chapter evaluation.
+              </div>
+            )}
 
             <div className="overflow-x-auto">
-              <Table>
+              <Table className="table-fixed min-w-[860px]">
                 <TableHeader>
                   <TableRow className="bg-gray-50">
-                    <TableHead className="w-[55%]">Criterion</TableHead>
+                    <TableHead className="w-[56%]">Criterion</TableHead>
                     {RATING_VALUES.map(v => (
-                      <TableHead key={v} className="text-center w-[10%] text-xs">
+                      <TableHead key={v} className="text-center w-[8%] text-xs">
                         <div>{v}</div>
                         <div className="text-[10px] text-[#6c757d] font-normal">{RATING_LABELS[v]}</div>
                       </TableHead>
                     ))}
-                    <TableHead className="text-center w-[10%] text-xs">Score</TableHead>
+                    <TableHead className="text-center w-[12%] text-xs">Score</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {rubric.criteria.map((criterion, idx) => (
                     <TableRow key={criterion.key} className={idx % 2 === 1 ? 'bg-gray-50/50' : ''}>
-                      <TableCell className="py-3 text-sm">
+                      <TableCell className="py-3 text-sm whitespace-normal break-words">
                         {criterion.label}
                       </TableCell>
                       {RATING_VALUES.map(v => (
@@ -126,7 +143,7 @@ export function ChapterEvaluationDialog({
                       <TableCell className="text-center py-2">
                         {scores[criterion.key] !== undefined ? (
                           <span className={`font-semibold ${
-                            scores[criterion.key] >= 4 ? 'text-green-600' :
+                            scores[criterion.key] >= 3 ? 'text-green-600' :
                             scores[criterion.key] >= 2 ? 'text-amber-600' :
                             'text-red-500'
                           }`}>{scores[criterion.key]}</span>
@@ -141,10 +158,10 @@ export function ChapterEvaluationDialog({
                       <TableCell className="py-2">Chapter Average</TableCell>
                       <TableCell colSpan={4} className="text-center py-2">
                         <span className={`text-lg font-bold ${
-                          parseFloat(avgScore) >= 4 ? 'text-green-600' :
+                          parseFloat(avgScore) >= 3 ? 'text-green-600' :
                           parseFloat(avgScore) >= 2 ? 'text-amber-600' :
                           'text-red-500'
-                        }`}>{avgScore} / 5.00</span>
+                        }`}>{avgScore} / 4.00</span>
                       </TableCell>
                     </TableRow>
                   )}
@@ -166,16 +183,18 @@ export function ChapterEvaluationDialog({
 
           <DialogFooter className="px-6 py-4 border-t shrink-0 gap-2 flex-row justify-between items-center">
             <p className="text-xs text-[#6c757d]">
-              {allRated
+              {hasReachedAttemptLimit
+                ? `No attempts remaining (${attemptsUsed}/${maxAttempts} used)`
+                : allRated
                 ? <span className="text-green-600 flex items-center gap-1"><CheckCircle className="w-3 h-3" />All criteria rated</span>
-                : `${rubric.criteria.length - Object.keys(scores).length} remaining`
+                : `${rubric.criteria.length - Object.keys(scores).length} remaining · ${attemptsRemaining} attempt(s) left`
               }
             </p>
             <div className="flex gap-2">
               <Button variant="outline" onClick={() => { setScores({}); setNotes(''); onOpenChange(false); }}>Cancel</Button>
               <Button
                 onClick={handleSubmit}
-                disabled={!allRated}
+                disabled={!allRated || hasReachedAttemptLimit}
                 className="bg-[#7A1E1E] hover:bg-[#6A1919] disabled:opacity-40"
               >
                 Submit & Complete Chapter
@@ -187,20 +206,20 @@ export function ChapterEvaluationDialog({
 
       {/* Confirm Dialog */}
       <Dialog open={showConfirm} onOpenChange={setShowConfirm}>
-        <DialogContent className="max-w-sm">
+        <DialogContent aria-describedby={confirmDialogDescriptionId} className="max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-[#7A1E1E]">
               <AlertCircle className="w-5 h-5" />
               Confirm Chapter Completion
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription id={confirmDialogDescriptionId}>
               Submit Chapter {chapterNum} evaluation for <strong>{traineeName}</strong>? This will mark the chapter as complete. <strong>This cannot be undone.</strong>
             </DialogDescription>
           </DialogHeader>
           {avgScore && (
             <div className="bg-[#7A1E1E]/5 border border-[#7A1E1E]/20 rounded-lg p-3 text-sm text-center">
               <p className="text-[#6c757d] text-xs mb-1">Chapter Average Score</p>
-              <p className="text-2xl font-bold text-[#7A1E1E]">{avgScore} / 5.00</p>
+              <p className="text-2xl font-bold text-[#7A1E1E]">{avgScore} / 4.00</p>
             </div>
           )}
           <DialogFooter className="gap-2 flex-row justify-end">

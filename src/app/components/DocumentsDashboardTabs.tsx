@@ -302,12 +302,13 @@ export function DocumentsDashboard({ user, contentOnly, restrictToGroup, showExc
   }, [activeTab, engagementDocsLoaded, excuseDocsLoaded, showExcuseAttachments]);
 
   const categories = [
-    { value: 'renewal-document', label: 'Official Grade Records', icon: GraduationCap },
-    { value: 'scholarship-contract', label: 'Scholarship Contracts', icon: FileSignature },
-    { value: 'engagement-attachment', label: 'Engagement Attachments', icon: ClipboardCheck },
-    { value: 'excuse-attachment', label: 'Excuse Attachments', icon: FileText },
-    { value: 'other-document', label: 'Other Documents', icon: FileText },
+    { value: 'renewal-document', label: 'Official Grade Records', icon: GraduationCap, description: 'Official grade records imported by SSFGO for scholars in your talent group.' },
+    { value: 'scholarship-contract', label: 'Scholarship Contracts', icon: FileSignature, description: 'Scholarship contracts for scholars in your talent group.' },
+    { value: 'engagement-attachment', label: 'Engagement Attachments', icon: ClipboardCheck, description: 'Files attached to engagements and rehearsals.' },
+    { value: 'excuse-attachment', label: 'Excuse Attachments', icon: FileText, description: 'Supporting documents submitted with excuse requests.' },
+    { value: 'other-document', label: 'Other Documents', icon: FileText, description: 'Other documents uploaded for your talent group.' },
   ];
+  const activeCategory = categories.find((category) => category.value === activeTab);
 
   const talentGroups = [
     { value: 'marching-band', label: 'Marching Band' },
@@ -804,6 +805,15 @@ export function DocumentsDashboard({ user, contentOnly, restrictToGroup, showExc
               </div>
             ) : (
             <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+              {activeCategory && (
+                <div className="mb-4">
+                  <h3 className="flex items-center gap-2 text-base font-bold text-black">
+                    <activeCategory.icon className="h-5 w-5" aria-hidden="true" />
+                    {activeCategory.label}
+                  </h3>
+                  <p className="mt-1 text-sm text-[#64748B]">{activeCategory.description}</p>
+                </div>
+              )}
 
               {/* Official Grade Records Tab */}
               <TabsContent value="renewal-document" className="space-y-4 min-h-[600px]">

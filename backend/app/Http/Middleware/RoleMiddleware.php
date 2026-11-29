@@ -11,7 +11,7 @@ class RoleMiddleware
     /**
      * Handle an incoming request.
      *
-     * @param  string  ...$roles  Allowed roles (e.g. 'director', 'admin')
+     * @param  string  ...$roles  Allowed roles (e.g. 'director', 'ssfgo', 'cultural_arts_head')
      */
     public function handle(Request $request, Closure $next, string ...$roles): Response
     {

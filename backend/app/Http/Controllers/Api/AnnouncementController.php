@@ -4,14 +4,18 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Controllers\Concerns\ResolvesTalentGroup;
 use App\Http\Controllers\Controller;
 use App\Models\Announcement;
 use App\Services\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 
 final class AnnouncementController extends Controller
 {
+    use ResolvesTalentGroup;
+
     public function __construct(private NotificationService $notifications)
     {
     }
@@ -19,11 +23,15 @@ final class AnnouncementController extends Controller
     public function index(Request $request): JsonResponse
     {
         $query = Announcement::query()->with('creator:id,name');
+        $hasTalentGroupIdColumn = Schema::hasColumn('announcements', 'talent_group_id');
 
         if ($request->user()->role === 'director') {
-            $query->where(function ($q) use ($request): void {
-                $q->where('talent_group', $request->user()->talent_group)
-                  ->orWhereNull('talent_group');
+            $talentGroup = $this->directorTalentGroup($request->user());
+            $query->where(function ($q) use ($talentGroup, $hasTalentGroupIdColumn): void {
+                $q->forTalentGroup($talentGroup);
+                if ($hasTalentGroupIdColumn) {
+                    $q->orWhereNull('talent_group_id');
+                }
             });
         }
 
@@ -52,7 +60,7 @@ final class AnnouncementController extends Controller
         $record = Announcement::create($data)->load('creator:id,name');
 
         $this->notifications->notifyRolesInTalentGroups(
-            ['student', 'trainee', 'scholar', 'director', 'admin'],
+            ['student', 'trainee', 'scholar', 'director', 'ssfgo', 'cultural_arts_head'],
             $record->talent_group ? [(string) $record->talent_group] : null,
             'New announcement',
             (string) $record->title,
@@ -85,7 +93,7 @@ final class AnnouncementController extends Controller
         $fresh = $announcement->fresh()->load('creator:id,name');
 
         $this->notifications->notifyRolesInTalentGroups(
-            ['student', 'trainee', 'scholar', 'director', 'admin'],
+            ['student', 'trainee', 'scholar', 'director', 'ssfgo', 'cultural_arts_head'],
             $fresh->talent_group ? [(string) $fresh->talent_group] : null,
             'Announcement updated',
             (string) $fresh->title,

@@ -1928,7 +1928,10 @@ export function DirectorRecruitmentTab({
           {/* Table card: min-h-[620px] ensures it stretches to match calendar card height */}
           <div style={{ background: "#fff", borderRadius: 12, border: "1px solid #E5E7EB", boxShadow: "0 1px 8px rgba(0,0,0,0.06)", padding: "24px", boxSizing: "border-box", width: "100%", minHeight: "620px", display: "flex", flexDirection: "column" }}>
             <div style={{ margin: "0 0 24px 0" }}>
-              <CardTitle className="text-[#880808]">Application Management</CardTitle>
+              <CardTitle className="flex items-center">
+                <FileText style={{ width: 20, height: 20, marginRight: 8 }} />
+                Application Management
+              </CardTitle>
               <CardDescription>
                 Review applications, interview schedules, and decisions.
               </CardDescription>

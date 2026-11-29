@@ -1,4 +1,4 @@
-import React, { ReactNode } from 'react';
+import { ReactNode } from 'react';
 import { Card, CardContent } from '../ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table';
 import { cn } from '../ui/utils';
@@ -19,6 +19,7 @@ interface ResponsiveTableProps {
   ariaLabel?: string;
   caption?: string;
   className?: string;
+  tableClassName?: string;
 }
 
 /**
@@ -34,7 +35,8 @@ export function ResponsiveTable({
   emptyMessage = 'No data available',
   ariaLabel,
   caption,
-  className
+  className,
+  tableClassName
 }: ResponsiveTableProps) {
   if (data.length === 0) {
     return (
@@ -48,7 +50,7 @@ export function ResponsiveTable({
     <>
       {/* Desktop Table View (≥ 768px) */}
       <div className="hidden md:block border border-[#E0E0E0] rounded-lg overflow-auto max-h-[420px]">
-        <Table className={cn("min-w-max", className)} aria-label={ariaLabel}>
+        <Table className={cn("min-w-max", tableClassName, className)} aria-label={ariaLabel}>
           {caption && <caption className="sr-only">{caption}</caption>}
           <TableHeader className="sticky top-0 bg-white z-10">
             <TableRow>

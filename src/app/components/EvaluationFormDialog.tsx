@@ -8,6 +8,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 import { Separator } from "./ui/separator";
 import { GraduationCap, AlertCircle } from "./ui/icons";
+import { getCurrentRatingPeriod } from "../services/SemesterService";
+import { DEFAULT_TALENT_KEY, SECTION_A_CRITERIA, SECTION_B_CRITERIA, SECTION_C_CRITERIA, normalizeTalentKey } from "../constants/evaluationCriteria";
+import { getScholarshipPercentage } from "../utils/evaluationScoring";
 import type { User } from "../App";
 import type { Evaluation } from "./types";
 
@@ -15,6 +18,7 @@ interface EvaluationFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   selectedTrainee: User;
+  evaluationMode?: 'trainee_final' | 'scholar_renewal';
   evaluationForm: Evaluation;
   setEvaluationForm: (form: Evaluation) => void;
   onSubmit: () => void;
@@ -29,20 +33,9 @@ interface EvaluationFormDialogProps {
   currentUser: User;
   isDisabled?: boolean;
   disabledReason?: string;
-}
-
-function getCurrentRatingPeriod(): string {
-  const now = new Date();
-  const month = now.getMonth() + 1;
-  const year = now.getFullYear();
-  if (month >= 8 && month <= 12) return `1st Semester, SY ${year}-${year + 1}`;
-  if (month >= 1 && month <= 5) return `2nd Semester, SY ${year - 1}-${year}`;
-  return `Summer, SY ${year - 1}-${year}`;
-}
-
-function calcAutoScholarship(overallRating: number): number {
-  if (overallRating >= 4.5) return 100;
-  return 50;
+  attemptsUsed?: number;
+  maxAttempts?: number;
+  highestScore?: number | null;
 }
 
 export function EvaluationFormDialog(props: EvaluationFormDialogProps) {
@@ -61,10 +54,36 @@ export function EvaluationFormDialog(props: EvaluationFormDialogProps) {
     calculateSectionCAverage,
     calculateOverallRating,
     getAdjectivalRating,
-    currentUser
+    currentUser,
+    evaluationMode = 'trainee_final',
+    isDisabled = false,
+    disabledReason,
+    attemptsUsed = 0,
+    maxAttempts = 3,
+    highestScore = null,
   } = props;
 
   const [showConfirm, setShowConfirm] = useState(false);
+  const isScholarRenewal = evaluationMode === 'scholar_renewal';
+  const talentKey = normalizeTalentKey(String(selectedTrainee?.talentGroup || currentUser?.talentGroup || ''));
+  const sectionAList = SECTION_A_CRITERIA[talentKey] || SECTION_A_CRITERIA[DEFAULT_TALENT_KEY];
+  const sectionBList = SECTION_B_CRITERIA[talentKey] || SECTION_B_CRITERIA[DEFAULT_TALENT_KEY];
+  const sectionCList = SECTION_C_CRITERIA[talentKey] || SECTION_C_CRITERIA[DEFAULT_TALENT_KEY];
+  const sectionATitle = 'Section I - Training Performance (25%)';
+  const sectionBTitle = talentKey === 'marching-band'
+    ? 'Section II - Musical Performance (60%)'
+    : talentKey === 'glee-club'
+    ? 'Section II - Vocal Performance (60%)'
+    : talentKey === 'dance-club'
+    ? 'Section II - Dance Performance (60%)'
+    : 'Section II - Majorette Performance (60%)';
+  const sectionCTitle = 'Section III - Character and Commitment (15%)';
+  const nextAttempt = Math.min(attemptsUsed + 1, maxAttempts);
+  const evaluationTitle = isScholarRenewal
+    ? 'Renewal Evaluation - Performance Appraisal'
+    : 'Final Evaluation - Performance Appraisal';
+  const submitButtonLabel = isScholarRenewal ? 'Submit Renewal Evaluation' : 'Submit Final Evaluation';
+  const dialogWidthClass = 'max-w-[98vw] lg:max-w-[94vw] xl:max-w-[94vw]';
 
   const updateSectionA = (field: string, value: number) => {
     const updated: Evaluation = { ...evaluationForm, sectionA: { ...evaluationForm.sectionA!, [field]: value } };
@@ -96,15 +115,36 @@ export function EvaluationFormDialog(props: EvaluationFormDialogProps) {
     }
   }, [selectedTrainee, open, currentUser?.name, currentUser?.talentGroup]);
 
-  const autoScholarship = calcAutoScholarship(parseFloat(calculateOverallRating()));
-  const RATING_VALUES = [1, 2, 4, 5];
+  const autoScholarship = getScholarshipPercentage(Math.round(parseFloat(calculateOverallRating()) * 25));
+  const RATING_VALUES = [1, 2, 3, 4];
+  const RATING_LABELS: Record<number, string> = {
+    1: 'Needs Improvement',
+    2: 'Satisfactory',
+    3: 'Good',
+    4: 'Excellent',
+  };
+  const summaryRecommendation = isScholarRenewal
+    ? evaluationForm.recommendForRenewal === true
+      ? 'Recommended for Renewal'
+      : evaluationForm.recommendForRenewal === false
+      ? 'Not Recommended'
+      : 'Not selected'
+    : evaluationForm.finalRecommendation === 'accepted'
+    ? 'Accepted as Talent Scholar'
+    : evaluationForm.finalRecommendation === 'accepted_probation'
+    ? 'Accepted with Probation'
+    : evaluationForm.finalRecommendation === 'waitlisted'
+    ? 'Waitlisted'
+    : evaluationForm.finalRecommendation === 'not_qualified'
+    ? 'Not Qualified'
+    : 'Not selected';
 
 
   const RatingButton = ({ value, currentValue, onClick }: { value: number; currentValue: number; onClick: () => void }) => (
     <button
       type="button"
       onClick={onClick}
-      className={`w-8 h-8 rounded border-2 transition-all ${
+      className={`w-7 h-7 rounded border transition-all text-xs ${
         currentValue === value
           ? "bg-blue-500 border-blue-500 text-white"
           : "border-gray-300 hover:border-gray-400"
@@ -115,12 +155,15 @@ export function EvaluationFormDialog(props: EvaluationFormDialogProps) {
   );
 
   const ratingHeaders = RATING_VALUES.map(v => (
-    <TableHead key={v} className="text-center w-[10%]">{v}</TableHead>
+    <TableHead key={v} className="text-center w-[10%] text-xs py-1.5">
+      <div>{v}</div>
+      <div className="text-[10px] text-[#6c757d] font-normal leading-tight">{RATING_LABELS[v]}</div>
+    </TableHead>
   ));
 
   const ratingCells = (currentValue: number, onUpdate: (v: number) => void) =>
     RATING_VALUES.map(val => (
-      <TableCell key={val} className="text-center">
+      <TableCell key={val} className="text-center py-1.5">
         <RatingButton value={val} currentValue={currentValue} onClick={() => onUpdate(val)} />
       </TableCell>
     ));
@@ -128,83 +171,98 @@ export function EvaluationFormDialog(props: EvaluationFormDialogProps) {
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-w-[95vw] sm:max-w-[90vw] max-h-[90vh] flex flex-col p-0">
-          <DialogHeader className="px-4 sm:px-8 pt-4 sm:pt-6 pb-4 shrink-0 border-b">
-            <DialogTitle className="text-2xl">Final Evaluation - Performance Appraisal</DialogTitle>
-            <DialogDescription className="text-sm">
+        <DialogContent className={`${dialogWidthClass} max-h-[82vh] flex flex-col p-0`}>
+          <DialogHeader className="px-4 sm:px-6 pt-2.5 sm:pt-3 pb-2 shrink-0 border-b">
+            <DialogTitle className="text-lg sm:text-xl">{evaluationTitle}</DialogTitle>
+            <DialogDescription className="text-xs sm:text-sm">
               University of Nueva Caceres - Office of the Dean of Student and Alumni Affairs
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-4 sm:py-6">
-            <div className="space-y-6 pb-6">
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-lg">Basic Information</CardTitle>
-                </CardHeader>
-                <CardContent className="pt-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <Label className="text-sm text-[#6c757d]">Talent Scholar Name</Label>
-                      <p className="mt-1 text-sm text-[#1a1a1a]">{evaluationForm.scholarName || ""}</p>
+          <div className="flex-1 overflow-y-auto px-3 sm:px-5 py-1.5">
+            <div className="space-y-1.5 pb-1.5">
+              <div className="pb-0">
+                <Card className="border border-[#E2E8F0] bg-[#F8FAFC] shadow-sm">
+                  <CardHeader className="py-0.5">
+                    <CardTitle className="text-xs sm:text-sm flex items-center gap-1.5">
+                      <GraduationCap className="w-4 h-4 text-[#7A1E1E]" />
+                      Evaluation Summary
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="pt-0 pb-1.5">
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-1.5">
+                      <div className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5">
+                        <p className="text-xs sm:text-sm font-semibold text-[#0F172A] mb-0.5">Evaluation Information</p>
+                        <p className="text-xs sm:text-sm text-[#475569] leading-tight"><strong>Talent Scholar:</strong> {evaluationForm.scholarName || '-'}</p>
+                        <p className="text-xs sm:text-sm text-[#475569] leading-tight"><strong>Rating Period:</strong> {evaluationForm.ratingPeriod || '-'}</p>
+                        <p className="text-xs sm:text-sm text-[#475569] leading-tight"><strong>Date Rated:</strong> {evaluationForm.ratedDate || '-'}</p>
+                      </div>
+
+                      <div className="rounded-lg border border-[#E2E8F0] bg-white overflow-hidden">
+                        <div className="grid grid-cols-2 gap-1 px-2.5 py-1 text-center">
+                          <div>
+                            <p className="text-xs text-[#6c757d]">Overall Rating</p>
+                            <p className="text-base font-bold mt-0.5 text-[#0F172A] leading-none">{calculateOverallRating()}</p>
+                            <p className="text-[10px] text-[#6c757d]">out of 4.00</p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-[#6c757d]">Adjectival Rating</p>
+                            <p className="text-sm sm:text-base font-bold mt-0.5 text-[#0F172A] leading-none">{getAdjectivalRating()}</p>
+                            <p className="text-[10px] text-[#6c757d]">Performance Level</p>
+                          </div>
+                        </div>
+                        <div className="border-t border-[#E2E8F0] px-2.5 py-1 flex items-center justify-between gap-2">
+                          <p className="text-xs text-[#6c757d]">Recommendation</p>
+                          <p className="text-xs font-semibold text-[#0F172A] text-right">{summaryRecommendation}</p>
+                        </div>
+                        <div className="border-t border-[#E2E8F0] px-2.5 py-1 flex items-center justify-between gap-2 bg-[#fffafa]">
+                          <p className="text-xs text-[#6c757d]">Scholarship Grant</p>
+                          <p className="text-xs sm:text-sm font-bold text-[#7A1E1E]">{autoScholarship}%</p>
+                        </div>
+                      </div>
                     </div>
-                    <div>
-                      <Label className="text-sm text-[#6c757d]">Rating Period</Label>
-                      <p className="mt-1 text-sm text-[#1a1a1a]">{evaluationForm.ratingPeriod || ""}</p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
+                  </CardContent>
+                </Card>
+                <div className="mt-1 rounded-md border border-[#E2E8F0] bg-white px-2.5 py-2 text-[11px] text-[#475569] space-y-1">
+                  <p><span className="font-semibold text-[#334155]">Rating Scale:</span></p>
+                  <p><span className="font-semibold">Excellent (4 points):</span> Consistently exceeds expectations and demonstrates exceptional ability and commitment.</p>
+                  <p><span className="font-semibold">Good (3 points):</span> Frequently meets or exceeds expectations and shows strong, consistent performance.</p>
+                  <p><span className="font-semibold">Satisfactory (2 points):</span> Meets basic expectations and demonstrates acceptable performance.</p>
+                  <p><span className="font-semibold">Needs Improvement (1 point):</span> Does not yet meet expectations and requires further development.</p>
+                </div>
+              </div>
 
               <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle>Section A - Attendance and Punctuality</CardTitle>
+                <CardHeader className="pb-1.5 pt-2.5">
+                  <CardTitle className="text-sm sm:text-base">{sectionATitle}</CardTitle>
                 </CardHeader>
-                <CardContent className="pt-4">
+                <CardContent className="pt-1.5">
                   <div className="overflow-x-auto">
                     <Table>
                       <TableHeader>
                         <TableRow className="bg-gray-50">
-                          <TableHead className="w-[60%]">Criteria</TableHead>
+                          <TableHead className="w-[60%] text-xs py-1.5">Criteria</TableHead>
                           {ratingHeaders}
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        <TableRow>
-                          <TableCell>Reports to engagements (internal & external) on time</TableCell>
-                          {ratingCells(evaluationForm.sectionA?.reportsOnTime || 0, v => updateSectionA("reportsOnTime", v))}
+                        {sectionAList.map((label, idx) => {
+                          const key = `criterion${idx + 1}`;
+                          const value = Number((evaluationForm.sectionA as any)?.[key] || 0);
+                          return (
+                            <TableRow key={key} className={idx % 2 === 1 ? 'bg-gray-50/50' : ''}>
+                              <TableCell className="py-1.5 text-xs sm:text-sm leading-tight">{label}</TableCell>
+                              {ratingCells(value, v => updateSectionA(key, v))}
+                            </TableRow>
+                          );
+                        })}
+                        <TableRow className="bg-gray-100 font-medium text-xs sm:text-sm">
+                          <TableCell className="py-1.5">Total for Part A</TableCell>
+                          <TableCell colSpan={4} className="text-center py-1.5">{calculateSectionATotal()}</TableCell>
                         </TableRow>
-                        <TableRow className="bg-gray-50/50">
-                          <TableCell>Reports to engagements regularly</TableCell>
-                          {ratingCells(evaluationForm.sectionA?.reportsRegularly || 0, v => updateSectionA("reportsRegularly", v))}
-                        </TableRow>
-                        <TableRow>
-                          <TableCell>Reports to practices/rehearsals on time</TableCell>
-                          {ratingCells(evaluationForm.sectionA?.practicesOnTime || 0, v => updateSectionA("practicesOnTime", v))}
-                        </TableRow>
-                        <TableRow className="bg-gray-50/50">
-                          <TableCell>Reports to practices/rehearsals regularly</TableCell>
-                          {ratingCells(evaluationForm.sectionA?.practicesRegularly || 0, v => updateSectionA("practicesRegularly", v))}
-                        </TableRow>
-                        <TableRow>
-                          <TableCell>Spends no time away from duties unnecessarily</TableCell>
-                          {ratingCells(evaluationForm.sectionA?.noUnnecessaryAbsence || 0, v => updateSectionA("noUnnecessaryAbsence", v))}
-                        </TableRow>
-                        <TableRow className="bg-gray-50/50">
-                          <TableCell>Exhibits mastery of assigned tasks/routines</TableCell>
-                          {ratingCells(evaluationForm.sectionA?.mastersyTasks || 0, v => updateSectionA("mastersyTasks", v))}
-                        </TableRow>
-                        <TableRow>
-                          <TableCell>Helps maintain cleanliness and orderliness of venue/office</TableCell>
-                          {ratingCells(evaluationForm.sectionA?.maintainsCleanliness || 0, v => updateSectionA("maintainsCleanliness", v))}
-                        </TableRow>
-                        <TableRow className="bg-gray-100 font-medium">
-                          <TableCell>Total for Part A</TableCell>
-                          <TableCell colSpan={4} className="text-center">{calculateSectionATotal()}</TableCell>
-                        </TableRow>
-                        <TableRow className="bg-gray-100 font-medium">
-                          <TableCell>Average</TableCell>
-                          <TableCell colSpan={4} className="text-center">{calculateSectionAAverage()}</TableCell>
+                        <TableRow className="bg-gray-100 font-medium text-xs sm:text-sm">
+                          <TableCell className="py-1.5">Average</TableCell>
+                          <TableCell colSpan={4} className="text-center py-1.5">{calculateSectionAAverage()}</TableCell>
                         </TableRow>
                       </TableBody>
                     </Table>
@@ -213,46 +271,36 @@ export function EvaluationFormDialog(props: EvaluationFormDialogProps) {
               </Card>
 
               <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle>Section B - Commitment & Dedication</CardTitle>
+                <CardHeader className="pb-1.5 pt-2.5">
+                  <CardTitle className="text-sm sm:text-base">{sectionBTitle}</CardTitle>
                 </CardHeader>
-                <CardContent className="pt-4">
+                <CardContent className="pt-1.5">
                   <div className="overflow-x-auto">
                     <Table>
                       <TableHeader>
                         <TableRow className="bg-gray-50">
-                          <TableHead className="w-[60%]">Criteria</TableHead>
+                          <TableHead className="w-[60%] text-xs py-1.5">Criteria</TableHead>
                           {ratingHeaders}
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        <TableRow>
-                          <TableCell>Shows interest in improving skills and talents</TableCell>
-                          {ratingCells(evaluationForm.sectionB?.improvementInterest || 0, v => updateSectionB("improvementInterest", v))}
+                        {sectionBList.map((label, idx) => {
+                          const key = `criterion${idx + 1}`;
+                          const value = Number((evaluationForm.sectionB as any)?.[key] || 0);
+                          return (
+                            <TableRow key={key} className={idx % 2 === 1 ? 'bg-gray-50/50' : ''}>
+                              <TableCell className="py-1.5 text-xs sm:text-sm leading-tight">{label}</TableCell>
+                              {ratingCells(value, v => updateSectionB(key, v))}
+                            </TableRow>
+                          );
+                        })}
+                        <TableRow className="bg-gray-100 font-medium text-xs sm:text-sm">
+                          <TableCell className="py-1.5">Total for Part B</TableCell>
+                          <TableCell colSpan={4} className="text-center py-1.5">{calculateSectionBTotal()}</TableCell>
                         </TableRow>
-                        <TableRow className="bg-gray-50/50">
-                          <TableCell>Shows interest in doing a good performance</TableCell>
-                          {ratingCells(evaluationForm.sectionB?.performanceInterest || 0, v => updateSectionB("performanceInterest", v))}
-                        </TableRow>
-                        <TableRow>
-                          <TableCell>Demonstrates strong work ethic</TableCell>
-                          {ratingCells(evaluationForm.sectionB?.workEthic || 0, v => updateSectionB("workEthic", v))}
-                        </TableRow>
-                        <TableRow className="bg-gray-50/50">
-                          <TableCell>Exhibits initiative and resourcefulness</TableCell>
-                          {ratingCells(evaluationForm.sectionB?.initiative || 0, v => updateSectionB("initiative", v))}
-                        </TableRow>
-                        <TableRow>
-                          <TableCell>Uses time and resources efficiently</TableCell>
-                          {ratingCells(evaluationForm.sectionB?.efficiency || 0, v => updateSectionB("efficiency", v))}
-                        </TableRow>
-                        <TableRow className="bg-gray-100 font-medium">
-                          <TableCell>Total for Part B</TableCell>
-                          <TableCell colSpan={4} className="text-center">{calculateSectionBTotal()}</TableCell>
-                        </TableRow>
-                        <TableRow className="bg-gray-100 font-medium">
-                          <TableCell>Average</TableCell>
-                          <TableCell colSpan={4} className="text-center">{calculateSectionBAverage()}</TableCell>
+                        <TableRow className="bg-gray-100 font-medium text-xs sm:text-sm">
+                          <TableCell className="py-1.5">Average</TableCell>
+                          <TableCell colSpan={4} className="text-center py-1.5">{calculateSectionBAverage()}</TableCell>
                         </TableRow>
                       </TableBody>
                     </Table>
@@ -261,42 +309,36 @@ export function EvaluationFormDialog(props: EvaluationFormDialogProps) {
               </Card>
 
               <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle>Section C - Interpersonal Skills</CardTitle>
+                <CardHeader className="pb-1.5 pt-2.5">
+                  <CardTitle className="text-sm sm:text-base">{sectionCTitle}</CardTitle>
                 </CardHeader>
-                <CardContent className="pt-4">
+                <CardContent className="pt-1.5">
                   <div className="overflow-x-auto">
                     <Table>
                       <TableHeader>
                         <TableRow className="bg-gray-50">
-                          <TableHead className="w-[60%]">Criteria</TableHead>
+                          <TableHead className="w-[60%] text-xs py-1.5">Criteria</TableHead>
                           {ratingHeaders}
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        <TableRow>
-                          <TableCell>Works effectively as a member of the talent group</TableCell>
-                          {ratingCells(evaluationForm.sectionC?.teamwork || 0, v => updateSectionC("teamwork", v))}
+                        {sectionCList.map((label, idx) => {
+                          const key = `criterion${idx + 1}`;
+                          const value = Number((evaluationForm.sectionC as any)?.[key] || 0);
+                          return (
+                            <TableRow key={key} className={idx % 2 === 1 ? 'bg-gray-50/50' : ''}>
+                              <TableCell className="py-1.5 text-xs sm:text-sm leading-tight">{label}</TableCell>
+                              {ratingCells(value, v => updateSectionC(key, v))}
+                            </TableRow>
+                          );
+                        })}
+                        <TableRow className="bg-gray-100 font-medium text-xs sm:text-sm">
+                          <TableCell className="py-1.5">Total for Part C</TableCell>
+                          <TableCell colSpan={4} className="text-center py-1.5">{calculateSectionCTotal()}</TableCell>
                         </TableRow>
-                        <TableRow className="bg-gray-50/50">
-                          <TableCell>Demonstrates tact in dealing with others</TableCell>
-                          {ratingCells(evaluationForm.sectionC?.tact || 0, v => updateSectionC("tact", v))}
-                        </TableRow>
-                        <TableRow>
-                          <TableCell>Treats everyone with courtesy and respect</TableCell>
-                          {ratingCells(evaluationForm.sectionC?.courtesy || 0, v => updateSectionC("courtesy", v))}
-                        </TableRow>
-                        <TableRow className="bg-gray-50/50">
-                          <TableCell>Exhibits a pleasant disposition</TableCell>
-                          {ratingCells(evaluationForm.sectionC?.disposition || 0, v => updateSectionC("disposition", v))}
-                        </TableRow>
-                        <TableRow className="bg-gray-100 font-medium">
-                          <TableCell>Total for Part C</TableCell>
-                          <TableCell colSpan={4} className="text-center">{calculateSectionCTotal()}</TableCell>
-                        </TableRow>
-                        <TableRow className="bg-gray-100 font-medium">
-                          <TableCell>Average</TableCell>
-                          <TableCell colSpan={4} className="text-center">{calculateSectionCAverage()}</TableCell>
+                        <TableRow className="bg-gray-100 font-medium text-xs sm:text-sm">
+                          <TableCell className="py-1.5">Average</TableCell>
+                          <TableCell colSpan={4} className="text-center py-1.5">{calculateSectionCAverage()}</TableCell>
                         </TableRow>
                       </TableBody>
                     </Table>
@@ -304,102 +346,109 @@ export function EvaluationFormDialog(props: EvaluationFormDialogProps) {
                 </CardContent>
               </Card>
 
-              <Card className="border-2">
-                <CardContent className="pt-6">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 text-center">
-                    <div>
-                      <Label className="text-sm text-[#6c757d]">Overall Rating</Label>
-                      <div className="text-4xl font-bold mt-2">{calculateOverallRating()}</div>
-                      <p className="text-xs text-[#6c757d] mt-1">out of 5.00</p>
-                    </div>
-                    <div>
-                      <Label className="text-sm text-[#6c757d]">Adjectival Rating</Label>
-                      <div className="text-3xl font-bold mt-2">{getAdjectivalRating()}</div>
-                      <p className="text-xs text-[#6c757d] mt-1">Performance Level</p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card className="border-2 border-[#7A1E1E]/20 bg-gradient-to-br from-[#7A1E1E]/5 to-transparent">
-                <CardHeader>
-                  <div className="flex items-center gap-2">
-                    <GraduationCap className="w-5 h-5 text-[#7A1E1E]" />
-                    <span className="font-semibold">Scholarship Grant (Auto-Calculated)</span>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <div className="p-4 bg-white rounded-lg border border-[#7A1E1E]/20 text-center">
-                    <p className="text-sm text-[#6B7280] mb-1">Based on Overall Rating of {calculateOverallRating()}</p>
-                    <p className="text-3xl font-bold text-[#7A1E1E]">{autoScholarship}% Scholarship</p>
-                    <p className="text-xs text-[#6c757d] mt-2">
-                      4.5-5.0 = 100% | Below 4.5 = 50%
-                    </p>
-                  </div>
-                </CardContent>
-              </Card>
-
               <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle>Performance Feedback</CardTitle>
+                <CardHeader className="pb-2 pt-2.5">
+                  <CardTitle className="text-sm sm:text-base">Performance Feedback</CardTitle>
                 </CardHeader>
-                <CardContent className="space-y-4">
+                <CardContent className="space-y-2.5 pt-1.5">
                   <div>
-                    <Label htmlFor="strengths" className="text-sm text-[#6c757d]">Talent Scholar's Strengths</Label>
+                    <Label htmlFor="strengths" className="text-xs sm:text-sm text-[#6c757d]">Talent Scholar's Strengths</Label>
                     <Textarea
                       id="strengths"
                       value={evaluationForm.strengths || ""}
                       onChange={e => setEvaluationForm({ ...evaluationForm, strengths: e.target.value })}
-                      rows={3}
-                      className="mt-1"
+                      rows={2}
+                      className="mt-1 text-xs sm:text-sm"
                       placeholder="Describe the scholar's key strengths and positive attributes..."
                     />
                   </div>
                   <div>
-                    <Label htmlFor="improvements" className="text-sm text-[#6c757d]">Areas for Improvement</Label>
+                    <Label htmlFor="improvements" className="text-xs sm:text-sm text-[#6c757d]">
+                      {isScholarRenewal ? 'Areas for Improvement / Reason if Not Qualified' : 'Areas for Improvement'}
+                    </Label>
                     <Textarea
                       id="improvements"
                       value={evaluationForm.improvements || ""}
                       onChange={e => setEvaluationForm({ ...evaluationForm, improvements: e.target.value })}
-                      rows={3}
-                      className="mt-1"
-                      placeholder="Identify areas where the scholar can improve..."
+                      rows={2}
+                      className="mt-1 text-xs sm:text-sm"
+                      placeholder={isScholarRenewal ? 'Describe why the scholar did not qualify, if applicable...' : 'Identify areas where the scholar can improve...'}
                     />
                   </div>
                 </CardContent>
               </Card>
 
               <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle>Recommendation & Evaluation Details</CardTitle>
+                <CardHeader className="pb-2 pt-2.5">
+                  <CardTitle className="text-sm sm:text-base">Recommendation & Evaluation Details</CardTitle>
                 </CardHeader>
-                <CardContent className="space-y-6">
-                  <div>
-                    <Label className="text-sm text-[#6c757d] mb-3 block">Recommended for renewal?</Label>
-                    <RadioGroup
-                      value={evaluationForm.recommendForRenewal ? "yes" : "no"}
-                      onValueChange={value => setEvaluationForm({ ...evaluationForm, recommendForRenewal: value === "yes" })}
-                      className="flex gap-6"
-                    >
-                      <div className="flex items-center space-x-2">
-                        <RadioGroupItem value="yes" id="renewal-yes" />
-                        <Label htmlFor="renewal-yes" className="cursor-pointer">Yes</Label>
-                      </div>
-                      <div className="flex items-center space-x-2">
-                        <RadioGroupItem value="no" id="renewal-no" />
-                        <Label htmlFor="renewal-no" className="cursor-pointer">No</Label>
-                      </div>
-                    </RadioGroup>
-                  </div>
-                  <Separator />
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <CardContent className="space-y-3.5 pt-1.5">
+                  {isScholarRenewal ? (
                     <div>
-                      <Label className="text-sm text-[#6c757d]">Rated By</Label>
-                      <p className="mt-1 text-sm text-[#1a1a1a] py-2">{evaluationForm.ratedBy || ""}</p>
+                      <Label className="text-xs sm:text-sm text-[#6c757d] mb-2 block">Recommended for renewal?</Label>
+                      <RadioGroup
+                        value={evaluationForm.recommendForRenewal === true ? "yes" : evaluationForm.recommendForRenewal === false ? "no" : ""}
+                        onValueChange={value => setEvaluationForm({ ...evaluationForm, recommendForRenewal: value === "yes" })}
+                        className="flex gap-4"
+                      >
+                        <div className="flex items-center space-x-2">
+                          <RadioGroupItem value="yes" id="renewal-yes" />
+                          <Label htmlFor="renewal-yes" className="cursor-pointer">Yes</Label>
+                        </div>
+                        <div className="flex items-center space-x-2">
+                          <RadioGroupItem value="no" id="renewal-no" />
+                          <Label htmlFor="renewal-no" className="cursor-pointer">No</Label>
+                        </div>
+                      </RadioGroup>
+                    </div>
+                  ) : (
+                    <div>
+                      <Label className="text-xs sm:text-sm text-[#6c757d] mb-2 block">Final Recommendation</Label>
+                      <RadioGroup
+                        value={evaluationForm.finalRecommendation || ''}
+                        onValueChange={value => setEvaluationForm({ ...evaluationForm, finalRecommendation: value as any })}
+                        className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+                      >
+                        <div className="flex items-center space-x-2">
+                          <RadioGroupItem value="accepted" id="rec-accepted" />
+                          <Label htmlFor="rec-accepted" className="cursor-pointer">
+                            Accepted as Talent Scholar
+                            <span className="ml-1 text-xs text-[#64748B]">(75% and above)</span>
+                          </Label>
+                        </div>
+                        <div className="flex items-center space-x-2">
+                          <RadioGroupItem value="accepted_probation" id="rec-probation" />
+                          <Label htmlFor="rec-probation" className="cursor-pointer">
+                            Accepted with Probation
+                            <span className="ml-1 text-xs text-[#64748B]">(75% and above)</span>
+                          </Label>
+                        </div>
+                        <div className="flex items-center space-x-2">
+                          <RadioGroupItem value="waitlisted" id="rec-waitlisted" />
+                          <Label htmlFor="rec-waitlisted" className="cursor-pointer">
+                            Waitlisted
+                            <span className="ml-1 text-xs text-[#64748B]">(60% to 74%)</span>
+                          </Label>
+                        </div>
+                        <div className="flex items-center space-x-2">
+                          <RadioGroupItem value="not_qualified" id="rec-not-qualified" />
+                          <Label htmlFor="rec-not-qualified" className="cursor-pointer">
+                            Not Qualified
+                            <span className="ml-1 text-xs text-[#64748B]">(below 60%)</span>
+                          </Label>
+                        </div>
+                      </RadioGroup>
+                    </div>
+                  )}
+                  <Separator />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <Label className="text-xs sm:text-sm text-[#6c757d]">Rated By</Label>
+                      <p className="mt-0.5 text-xs sm:text-sm text-[#1a1a1a] py-1">{evaluationForm.ratedBy || ""}</p>
                     </div>
                     <div>
-                      <Label className="text-sm text-[#6c757d]">Date Rated</Label>
-                      <p className="mt-1 text-sm text-[#1a1a1a] py-2">
+                      <Label className="text-xs sm:text-sm text-[#6c757d]">Date Rated</Label>
+                      <p className="mt-0.5 text-xs sm:text-sm text-[#1a1a1a] py-1">
                         {evaluationForm.ratedDate
                           ? new Date(evaluationForm.ratedDate).toLocaleDateString("en-US", {
                               month: "long",
@@ -415,10 +464,23 @@ export function EvaluationFormDialog(props: EvaluationFormDialogProps) {
             </div>
           </div>
 
-          <DialogFooter className="px-4 sm:px-8 py-4 shrink-0 border-t border-[#E5E7EB]">
-            <Button onClick={() => setShowConfirm(true)} className="bg-[#7A1E1E] hover:bg-[#6A1919]">
-              Submit Final Evaluation
-            </Button>
+          <DialogFooter className="px-3 sm:px-6 py-2.5 shrink-0 border-t border-[#E5E7EB]">
+            <div className="flex w-full items-center justify-between gap-2">
+              <p className="text-xs text-[#64748B]">
+                Attempt {nextAttempt} of {maxAttempts}
+                {highestScore !== null ? ` · Highest score: ${highestScore}/100` : ''}
+              </p>
+              {isDisabled && disabledReason ? (
+                <p className="text-xs text-[#b91c1c] mr-1">{disabledReason}</p>
+              ) : null}
+              <Button
+                onClick={() => setShowConfirm(true)}
+                disabled={isDisabled}
+                className="bg-[#7A1E1E] hover:bg-[#6A1919] disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+              {submitButtonLabel}
+              </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>

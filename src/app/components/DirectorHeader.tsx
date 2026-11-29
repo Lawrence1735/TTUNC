@@ -1,5 +1,5 @@
 import { authService } from '../services/authService';
-import { Bell, User, Settings, Lock, Shield, LogOut } from './ui/icons';
+import { User, Settings, Lock, Shield, LogOut } from './ui/icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,6 +9,7 @@ import {
   DropdownMenuTrigger,
 } from './ui/dropdown-menu';
 import { getTalentGroupName } from './ui/unc-colors';
+import { NotificationBell } from './NotificationBell';
 
 const directorTitleMap: Record<string, string> = {
   'marching-band': 'Band Master',
@@ -61,18 +62,12 @@ export function DirectorHeader({
 
         {/* Right: notifications + user card + settings */}
         <div className="flex items-center gap-3">
-          <button
-            onClick={onNotificationsClick}
-            className="relative w-9 h-9 flex items-center justify-center rounded-lg border border-[#E2E8F0] bg-white hover:border-[#7A1E1E] hover:text-[#7A1E1E] text-[#475569] transition-colors"
-            aria-label={unreadNotifications > 0 ? `Notifications — ${unreadNotifications} unread` : 'Notifications'}
-          >
-            <Bell className="w-4 h-4" aria-hidden="true" />
-            {unreadNotifications > 0 && (
-              <span className="absolute -top-1 -right-1 h-4 w-4 flex items-center justify-center rounded-full bg-[#7A1E1E] text-white text-[9px] font-bold" aria-hidden="true">
-                {unreadNotifications}
-              </span>
-            )}
-          </button>
+          {onNotificationsClick && (
+            <NotificationBell
+              unreadCount={unreadNotifications}
+              onClick={onNotificationsClick}
+            />
+          )}
 
           <div className="hidden md:flex items-center gap-2.5 pl-3 border-l border-[#E2E8F0]">
             <div className="w-8 h-8 rounded-full bg-[#F9EAEA] border border-[#7A1E1E]/20 flex items-center justify-center flex-shrink-0">

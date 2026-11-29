@@ -439,6 +439,7 @@ export interface ScholarshipRenewal {
   reviewNotes?: string;
   renewalScheduledAt?: string;
   renewalVenue?: string;
+  evaluationType?: string;
 }
 
 // Loading fallback component for lazy-loaded dashboards
@@ -766,7 +767,6 @@ function AppContent() {
     if (!user) return;
 
     const role = user.role;
-    const group = user.talentGroup;
 
     // Fetch inventory for all authenticated users
     refreshInventoryItems().catch((err) => {
@@ -1024,6 +1024,10 @@ function AppContent() {
             ?? (r as any).evaluationVenue
             ?? (r as any).venue
             ?? undefined,
+          evaluationType:
+            (r as any).evaluation?.evaluation_type
+            ?? (r as any).evaluation?.evaluationType
+            ?? undefined,
         })));
       }).catch((err) => {
         console.error('✗ Renewals fetch failed:', err?.response?.status, err?.message);
@@ -1051,14 +1055,18 @@ function AppContent() {
     await refreshInventoryItems();
   };
 
-  const completeInventoryReturn = async (itemId: string) => {
+  const completeInventoryReturn = async (
+    itemId: string,
+    pieces?: Array<{ id: number; condition: 'excellent' | 'good' | 'fair' | 'needs_repair' | 'damaged' }>,
+  ) => {
     const numericId = Number(itemId);
     if (!Number.isFinite(numericId)) {
       throw new Error('Invalid inventory item id.');
     }
 
-    await productService.completeReturn(numericId);
+    const updated = await productService.completeReturn(numericId, pieces ? { pieces } : undefined);
     await refreshInventoryItems();
+    return updated;
   };
 
   const updateProductLifecycle = async (itemId: string, payload: {
@@ -1137,10 +1145,6 @@ function AppContent() {
     } catch {
       toast.error('Failed to mark notification as read');
     }
-  };
-
-  const handleNotificationRead = (notificationId: string) => {
-    void markNotificationAsRead(notificationId);
   };
 
   const handleNotificationClick = (notification: Notification) => {
@@ -1291,82 +1295,9 @@ function AppContent() {
     }
   };
 
-  // Get notifications for current user
-  const isAdminAllowedNotification = (notification: Notification): boolean => {
-    const type = String(notification.type || '').toLowerCase();
-    const text = `${notification.title || ''} ${notification.message || ''}`.toLowerCase();
-
-    // Explicitly block categories managed by directors/recruitment flow.
-    if (
-      type === 'interview' ||
-      type === 'inventory' ||
-      type === 'instrument' ||
-      text.includes('interview') ||
-      text.includes('applicant') ||
-      text.includes('application') ||
-      text.includes('inventory')
-    ) {
-      return false;
-    }
-
-    const isEngagementType = type === 'engagement' || type === 'request';
-    const hasEngagementKeyword = text.includes('engagement') || text.includes('event');
-    const hasScholarshipKeyword = text.includes('scholarship') || text.includes('renewal');
-
-    let targetsEngagementOrScholarship = false;
-    const url = String(notification.actionUrl || '').trim();
-    if (url) {
-      try {
-        const parsed = new URL(url, window.location.origin);
-        const view = String(parsed.searchParams.get('view') || '').toLowerCase();
-        const section = String(parsed.searchParams.get('section') || '').toLowerCase();
-
-        targetsEngagementOrScholarship =
-          view === 'engagement' ||
-          view === 'scholarship' ||
-          (view === 'admin' && (section === 'engagement' || section === 'scholarship'));
-      } catch {
-        // Ignore malformed URLs and fallback to type/text checks.
-      }
-    }
-
-    return targetsEngagementOrScholarship || isEngagementType || hasEngagementKeyword || hasScholarshipKeyword;
-  };
-
-  const isTraineeAllowedNotification = (notification: Notification): boolean => {
-    const type = String(notification.type || '').toLowerCase();
-    // Engagement/request notifications are for scholars and staff only.
-    if (type === 'engagement' || type === 'request') return false;
-    return true;
-  };
-
-  const isScholarAllowedNotification = (notification: Notification): boolean => {
-    const type = String(notification.type || '').toLowerCase();
-    const text = `${notification.title || ''} ${notification.message || ''}`.toLowerCase();
-    const actionUrl = String(notification.actionUrl || '').toLowerCase();
-
-    // Legacy trainee notifications can remain after promotion; they are no longer
-    // part of the scholar's workflow.
-    if (
-      type === 'evaluation'
-      && actionUrl.includes('view=training')
-      && (text.includes('final evaluation') || text.includes('training module'))
-    ) {
-      return false;
-    }
-
-    return true;
-  };
-
   const userNotifications = currentUserId
     ? notifications
         .filter(n => String(n.userId) === currentUserId)
-        .filter(n => {
-          if (isAdminLikeRole(currentUser?.role)) return isAdminAllowedNotification(n);
-          if (currentUser?.role === 'trainee') return isTraineeAllowedNotification(n);
-          if (currentUser?.role === 'scholar') return isScholarAllowedNotification(n);
-          return true;
-        })
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
     : [];
 
@@ -1698,8 +1629,6 @@ function AppContent() {
                   onLogout={handleLogout}
                   applications={applications.filter((app) => app.userId === currentUser.id)}
                   announcements={announcements}
-                  notifications={notifications.filter((n) => String(n.userId) === String(currentUser.id))}
-                  onMarkNotificationRead={handleNotificationRead}
                   unreadNotifications={unreadNotificationsCount}
                   onNotificationsClick={() => setShowNotificationPanel(!showNotificationPanel)}
                 />
@@ -1762,12 +1691,8 @@ function AppContent() {
                     onRequestInventoryReturn={requestInventoryReturn}
                     onCancelInventoryReturn={cancelInventoryReturn}
                     evaluations={evaluations}
-                    notifications={notifications.filter((n) => String(n.userId) === String(currentUser.id))}
-                    unreadNotificationCount={unreadNotificationsCount}
-                    notificationPagination={notificationPagination}
-                    onMarkNotificationRead={handleNotificationRead}
-                    onDeleteNotification={deleteNotification}
-                    onMarkAllNotificationsRead={markAllNotificationsAsRead}
+                    unreadNotifications={unreadNotificationsCount}
+                    onNotificationsClick={() => setShowNotificationPanel(!showNotificationPanel)}
                     onUpdateProfile={async (updatedData) => {
                       try {
                         const payload = {
@@ -1842,12 +1767,8 @@ function AppContent() {
                     onNavigate={(view, tab) => {
                       navigateTo(view as any, tab ?? undefined);
                     }}
-                    notifications={notifications.filter((n) => String(n.userId) === String(currentUser.id))}
-                    unreadNotificationCount={unreadNotificationsCount}
-                    notificationPagination={notificationPagination}
-                    onMarkNotificationRead={handleNotificationRead}
-                    onDeleteNotification={deleteNotification}
-                    onMarkAllNotificationsRead={markAllNotificationsAsRead}
+                    unreadNotifications={unreadNotificationsCount}
+                    onNotificationsClick={() => setShowNotificationPanel(!showNotificationPanel)}
                   />
                 </Suspense>
               );
@@ -1864,12 +1785,8 @@ function AppContent() {
                     }}
                     renewals={renewals}
                     evaluations={evaluations.filter((e: any) => e.traineeId === currentUser?.id)}
-                    notifications={notifications.filter((n) => String(n.userId) === String(currentUser?.id))}
-                    unreadNotificationCount={unreadNotificationsCount}
-                    notificationPagination={notificationPagination}
-                    onMarkNotificationRead={handleNotificationRead}
-                    onDeleteNotification={deleteNotification}
-                    onMarkAllNotificationsRead={markAllNotificationsAsRead}
+                    unreadNotifications={unreadNotificationsCount}
+                    onNotificationsClick={() => setShowNotificationPanel(!showNotificationPanel)}
                   />
                 </Suspense>
               );
@@ -1885,12 +1802,8 @@ function AppContent() {
                   onRequestInventoryReturn={requestInventoryReturn}
                   onCancelInventoryReturn={cancelInventoryReturn}
                   evaluations={evaluations}
-                  notifications={notifications.filter((n) => String(n.userId) === String(currentUser.id))}
-                  unreadNotificationCount={unreadNotificationsCount}
-                  notificationPagination={notificationPagination}
-                  onMarkNotificationRead={handleNotificationRead}
-                  onDeleteNotification={deleteNotification}
-                  onMarkAllNotificationsRead={markAllNotificationsAsRead}
+                  unreadNotifications={unreadNotificationsCount}
+                  onNotificationsClick={() => setShowNotificationPanel(!showNotificationPanel)}
                   onUpdateProfile={async (updatedData) => {
                     try {
                       const payload = {
@@ -2067,6 +1980,7 @@ function AppContent() {
                       accessory_type: item.accessoryType ?? null,
                       uniform_set: item.uniformSet ?? null,
                       assigned_to: item.userId ? Number(item.userId) : null,
+                      pieces: item.pieces ?? undefined,
                     } as any);
                     await refreshInventoryItems();
                   })();

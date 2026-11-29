@@ -551,7 +551,7 @@ final class TrainingController extends Controller
                 abort_unless($group !== '', Response::HTTP_FORBIDDEN);
             }
             $sessions = TrainingSession::query()
-                ->whereIn('talent_group', $actor->role === 'director' ? [$group] : [$group, '*'])
+                ->where('talent_group', $group)
                 ->orderBy('session_date')
                 ->get();
         } else {
@@ -1033,10 +1033,22 @@ final class TrainingController extends Controller
             $data['scholarship_percentage'] = $this->scholarshipPercentageForScore((int) $data['rating']);
             $data['evaluation_date'] = Carbon::now()->toDateString();
         }
+        if ($evaluationType === 'scholar_renewal' && ($data['recommend_for_renewal'] ?? null) === false) {
+            $data['recommendation'] = 'discontinue';
+        }
+        if ($evaluationType === 'trainee_final') {
+            $this->assertTraineeFinalRecommendationMatchesScore(
+                (int) $data['rating'],
+                (string) ($data['recommendation'] ?? 'discontinue'),
+            );
+        }
 
         if (
             $evaluationType === 'scholar_renewal'
-            && (int) $data['rating'] < self::PASSING_SCORE_PERCENT
+            && (
+                (int) $data['rating'] < self::PASSING_SCORE_PERCENT
+                || ($data['recommend_for_renewal'] ?? null) === false
+            )
             && trim((string) ($data['notes'] ?? '')) === ''
         ) {
             throw ValidationException::withMessages([
@@ -1112,22 +1124,8 @@ final class TrainingController extends Controller
         );
 
         $traineeUser = $evaluation->trainee?->user;
-        if ($evaluationType === 'trainee_final' && $traineeUser !== null && ($evaluation->status ?? 'submitted') === 'submitted') {
-            $passed = (int) $evaluation->rating >= self::PASSING_SCORE_PERCENT
-                && (string) $evaluation->recommendation === 'continue';
-            if ($passed) {
-                $this->deactivation->cancel($traineeUser);
-            } else {
-                $this->notifications->notifyUser(
-                    (int) $traineeUser->id,
-                    'Final evaluation not passed',
-                    'You did not pass your final evaluation. Your account will be deactivated in ' . AccountDeactivationService::GRACE_DAYS . ' days.',
-                    'evaluation',
-                    (string) $evaluation->id,
-                    '/dashboard?view=training',
-                );
-                $this->deactivation->schedule($traineeUser);
-            }
+        if ($evaluationType === 'trainee_final' && $traineeUser !== null) {
+            $this->applyTraineeFinalOutcome($evaluation->trainee, $traineeUser, $evaluation);
         }
 
         return response()->json(['data' => $evaluation], Response::HTTP_CREATED);
@@ -1198,11 +1196,31 @@ final class TrainingController extends Controller
         if ($computedRating !== null) {
             $data['rating'] = $computedRating;
         }
-        if (in_array((string) ($evaluation->evaluation_type ?? 'trainee_final'), ['trainee_final', 'scholar_renewal'], true)) {
+        $evaluationType = (string) ($evaluation->evaluation_type ?? 'trainee_final');
+        if (in_array($evaluationType, ['trainee_final', 'scholar_renewal'], true)) {
             $data['scholarship_percentage'] = $this->scholarshipPercentageForScore(
                 (int) ($data['rating'] ?? $evaluation->rating ?? 0)
             );
             unset($data['evaluation_date']);
+        }
+        if ($evaluationType === 'scholar_renewal') {
+            $recommendedForRenewal = array_key_exists('recommend_for_renewal', $data)
+                ? $data['recommend_for_renewal']
+                : $evaluation->recommend_for_renewal;
+            if ($recommendedForRenewal === false) {
+                $data['recommendation'] = 'discontinue';
+            }
+            $effectiveRating = (int) ($data['rating'] ?? $evaluation->rating ?? 0);
+            $effectiveNotes = trim((string) ($data['notes'] ?? $evaluation->notes ?? ''));
+            if (($effectiveRating < self::PASSING_SCORE_PERCENT || $recommendedForRenewal === false) && $effectiveNotes === '') {
+                throw ValidationException::withMessages([
+                    'notes' => ['A reason is required when a scholar does not pass the renewal evaluation.'],
+                ]);
+            }
+        } elseif ($evaluationType === 'trainee_final') {
+            $effectiveRating = (int) ($data['rating'] ?? $evaluation->rating ?? 0);
+            $effectiveRecommendation = (string) ($data['recommendation'] ?? $evaluation->recommendation ?? 'discontinue');
+            $this->assertTraineeFinalRecommendationMatchesScore($effectiveRating, $effectiveRecommendation);
         }
 
         $original = $evaluation->getOriginal();
@@ -1222,21 +1240,7 @@ final class TrainingController extends Controller
         $fresh = $evaluation->fresh('trainee.user', 'evaluator');
         $traineeUser = $fresh->trainee?->user;
         if (($fresh->evaluation_type ?? 'trainee_final') === 'trainee_final' && $traineeUser !== null) {
-            $passed = (int) $fresh->rating >= self::PASSING_SCORE_PERCENT
-                && (string) $fresh->recommendation === 'continue';
-            if (($fresh->status ?? 'submitted') !== 'submitted' || $passed) {
-                $this->deactivation->cancel($traineeUser);
-            } elseif ($traineeUser->deactivation_due_at === null) {
-                $this->notifications->notifyUser(
-                    (int) $traineeUser->id,
-                    'Final evaluation not passed',
-                    'You did not pass your final evaluation. Your account will be deactivated in ' . AccountDeactivationService::GRACE_DAYS . ' days.',
-                    'evaluation',
-                    (string) $fresh->id,
-                    '/dashboard?view=training',
-                );
-                $this->deactivation->schedule($traineeUser);
-            }
+            $this->applyTraineeFinalOutcome($fresh->trainee, $traineeUser, $fresh);
         }
 
         $this->notifications->notifyUser(
@@ -1248,6 +1252,61 @@ final class TrainingController extends Controller
             '/dashboard?view=training',
         );
         return response()->json(['data' => $fresh]);
+    }
+
+    private function assertTraineeFinalRecommendationMatchesScore(int $rating, string $recommendation): void
+    {
+        $normalizedRecommendation = strtolower(trim($recommendation));
+
+        $valid = match ($normalizedRecommendation) {
+            'continue', 'probation' => $rating >= self::PASSING_SCORE_PERCENT,
+            'waitlisted' => $rating >= 60 && $rating < self::PASSING_SCORE_PERCENT,
+            'discontinue' => $rating < 60,
+            default => false,
+        };
+
+        if (! $valid) {
+            throw ValidationException::withMessages([
+                'recommendation' => ['Final recommendation does not match the required score range.'],
+            ]);
+        }
+    }
+
+    private function applyTraineeFinalOutcome(?Trainee $trainee, ?User $traineeUser, Evaluation $evaluation): void
+    {
+        if ($trainee === null || $traineeUser === null) {
+            return;
+        }
+
+        $isSubmitted = strtolower((string) ($evaluation->status ?? 'submitted')) === 'submitted';
+        $recommendation = strtolower((string) ($evaluation->recommendation ?? ''));
+
+        if (Schema::hasColumn('trainees', 'is_probationary')) {
+            $trainee->is_probationary = $isSubmitted && $recommendation === 'probation';
+            $trainee->save();
+        }
+
+        if (! $isSubmitted) {
+            $this->deactivation->cancel($traineeUser);
+            return;
+        }
+
+        if ($recommendation === 'discontinue') {
+            if ($traineeUser->deactivation_due_at === null) {
+                $this->notifications->notifyUser(
+                    (int) $traineeUser->id,
+                    'Final evaluation not passed',
+                    'You did not pass your final evaluation. Your account will be deactivated in ' . AccountDeactivationService::GRACE_DAYS . ' days.',
+                    'evaluation',
+                    (string) $evaluation->id,
+                    '/dashboard?view=training',
+                );
+            }
+            $this->deactivation->schedule($traineeUser);
+            return;
+        }
+
+        $this->deactivation->cancel($traineeUser);
     }
 
     private function ensureFinalEvaluationIsScheduledToday(Trainee $trainee): void

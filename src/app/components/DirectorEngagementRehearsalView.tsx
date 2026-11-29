@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import engagementService from '../services/engagementService';
-import { api } from '../services/api';
 import { Button } from './ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Badge } from './ui/badge';
@@ -90,38 +89,9 @@ export function DirectorEngagementRehearsalView({
   const [engagements, setEngagements] = useState<any[]>([]);
   const [attendanceList, setAttendanceList] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const normalizeTalentGroup = (value: unknown) =>
-    String(value ?? '').trim().toLowerCase().replace(/[\s_]+/g, '-');
-  const getEventAttendanceScholars = (event: any) => {
-    const rawGroups = event?.talentGroups;
-    let groupValues: unknown[] = Array.isArray(rawGroups) ? rawGroups : [];
-    if (typeof rawGroups === 'string') {
-      try {
-        const parsed = JSON.parse(rawGroups);
-        groupValues = Array.isArray(parsed) ? parsed : rawGroups.split(',');
-      } catch {
-        groupValues = rawGroups.split(',');
-      }
-    }
-    const eventGroups = groupValues.map(normalizeTalentGroup).filter(Boolean);
-    if (eventGroups.length === 0 && normalizeTalentGroup(talentGroup)) {
-      eventGroups.push(normalizeTalentGroup(talentGroup));
-    }
-
-    const rawEventDate = event?.occurrenceDate ?? event?.date;
-    const eventDateKey = rawEventDate instanceof Date
-      ? `${rawEventDate.getFullYear()}-${String(rawEventDate.getMonth() + 1).padStart(2, '0')}-${String(rawEventDate.getDate()).padStart(2, '0')}`
-      : String(rawEventDate ?? '').slice(0, 10);
-
-    return attendanceList.filter((scholar) => {
-      const officialDateKey = String(scholar.becameScholarAt ?? '').slice(0, 10);
-      return eventGroups.includes(normalizeTalentGroup(scholar.talentGroup))
-        && Boolean(officialDateKey)
-        && eventDateKey >= officialDateKey
-        && (attendanceReadOnly || (scholar.memberStatus === 'active' && scholar.isActive));
-    });
-  };
-  const currentEventAttendanceScholars = getEventAttendanceScholars(selectedEvent);
+  const currentEventAttendanceScholars = attendanceList.filter((scholar) =>
+    attendanceReadOnly || (scholar.memberStatus === 'active' && scholar.isActive),
+  );
   const [attendanceLastSavedAt, setAttendanceLastSavedAt] = useState<string | null>(null);
   const [attendanceSavingIds, setAttendanceSavingIds] = useState<string[]>([]);
   const [attendanceSearch, setAttendanceSearch] = useState('');
@@ -215,19 +185,20 @@ export function DirectorEngagementRehearsalView({
     };
   }, [previewAttachmentUrl]);
 
-  const loadAttendanceMembers = useCallback(async () => {
-    const memberRows = await api.get<any[]>('users').then(r => r.data || []);
+  const loadAttendanceMembers = useCallback(async (engagementId: number | string, sessionDate: string) => {
+    const roster = await engagementService.getAttendanceRoster({
+      engagement_id: engagementId,
+      session_date: sessionDate,
+    });
 
-    const scholarRows = memberRows.filter((u: any) => String(u?.role || '').toLowerCase() === 'scholar');
-
-    setAttendanceList(scholarRows.map((u: any) => ({
-      id: `u-${u.id}`,
-      userId: Number(u.id),
+    setAttendanceList(roster.map((u) => ({
+      id: `u-${u.user_id}`,
+      userId: u.user_id,
       name: u.name,
-      talentGroup: String(u.talent_group ?? u.talentGroup ?? ''),
+      talentGroup: String(u.talent_group ?? ''),
       memberStatus: String(u.member_status || 'active').toLowerCase(),
-      isActive: u.is_active !== false,
-      becameScholarAt: u.became_scholar_at ?? u.trainee?.became_scholar_at ?? null,
+      isActive: u.is_active,
+      becameScholarAt: u.became_scholar_at,
       memberType: 'Scholar',
       status: 'pending',
     })));
@@ -747,13 +718,13 @@ export function DirectorEngagementRehearsalView({
     setAttendanceSearch('');
 
     try {
-      if (attendanceList.length === 0) {
-        await loadAttendanceMembers();
-      }
-      setSelectedEvent(event);
       const dateKey = event.occurrenceDate || formatDateKey(event.date);
+      const engagementId = Number(event.series_id ?? event.id);
+      await loadAttendanceMembers(engagementId, dateKey);
+      setSelectedEvent(event);
       const rows = await engagementService.getAttendance({
-        engagement_id: Number(event.series_id ?? event.id),
+        engagement_id: engagementId,
+
         session_date: dateKey,
       });
       const byUserId: Record<string, 'present' | 'absent' | 'excused'> = {};
@@ -994,7 +965,7 @@ export function DirectorEngagementRehearsalView({
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
               <Card id="section-pending-engagements" className="border-[#e0e0e0]">
                 <CardHeader>
-                  <CardTitle className="text-[#880808]">Admin Engagements For Your Approval</CardTitle>
+                  <CardTitle className="flex items-center gap-2 font-bold text-black"><FileText className="h-5 w-5" />Admin Engagements For Your Approval</CardTitle>
                   <CardDescription>Accept or reject engagements created by admin</CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -1125,9 +1096,7 @@ export function DirectorEngagementRehearsalView({
 
               <Card id="section-excuse-queue" className="border-amber-200 bg-amber-50/40">
                 <CardHeader>
-                  <CardTitle className="text-amber-700 flex items-center">
-                    <AlertCircle className="w-5 h-5 mr-2" />
-                    Excuse Submissions
+                  <CardTitle className="flex items-center gap-2 font-bold text-black"><FileText className="h-5 w-5" />Excuse Submissions
                   </CardTitle>
                   <CardDescription>Review excuse requests submitted before or within two days after each session.</CardDescription>
                 </CardHeader>
@@ -1199,7 +1168,7 @@ export function DirectorEngagementRehearsalView({
               <CardHeader>
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <CardTitle className="text-[#880808]">Accepted Engagements</CardTitle>
+                    <CardTitle className="text-[#7A1E1E]">Accepted Engagements</CardTitle>
                     <CardDescription>Upcoming/current engagements are shown first; past engagements are listed below.</CardDescription>
                   </div>
                   <div className="flex gap-2">
@@ -1229,7 +1198,7 @@ export function DirectorEngagementRehearsalView({
                   <ScrollArea className="h-[500px] pr-4">
                     {sortedAcceptedEngagements.length > 0 ? (
                     <div className="border rounded-lg overflow-hidden">
-                      <div className="hidden md:grid grid-cols-12 gap-2 bg-[#EEF2F7] border-b px-4 py-3 text-sm font-medium text-slate-800">
+                      <div className="hidden md:grid grid-cols-12 gap-2 bg-[#F8F9FA] border-b px-3 py-2 text-xs font-semibold text-[#6C757D]">
                         <div className="col-span-4">Event</div>
                         <div className="col-span-2">Date</div>
                         <div className="col-span-2">Time</div>
@@ -1571,7 +1540,7 @@ export function DirectorEngagementRehearsalView({
           {rehearsalViewTab === 'create-rehearsal' && (
             <Card className="border-[#e0e0e0]">
               <CardHeader>
-                <CardTitle className="text-[#7A1E1E]">Create Rehearsal</CardTitle>
+                <CardTitle className="flex items-center gap-2 font-bold text-black"><FileText className="h-5 w-5" />Create Rehearsal</CardTitle>
                 <CardDescription>Create a new practice session for {talentGroup}</CardDescription>
               </CardHeader>
               <CardContent>
@@ -1683,7 +1652,7 @@ export function DirectorEngagementRehearsalView({
               <CardHeader>
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <CardTitle className="text-[#880808]">List of Rehearsals</CardTitle>
+                    <CardTitle className="flex items-center gap-2 font-bold text-black"><FileText className="h-5 w-5" />List of Rehearsals</CardTitle>
                     <CardDescription>Upcoming rehearsals are shown first; past rehearsals are listed below.</CardDescription>
                   </div>
                   <div className="flex gap-2">
@@ -1713,7 +1682,7 @@ export function DirectorEngagementRehearsalView({
                 sortedRehearsals.length > 0 ? (
                   <ScrollArea className="h-[500px] pr-4">
                     <div className="border rounded-lg overflow-hidden">
-                      <div className="hidden md:grid grid-cols-12 gap-2 bg-[#EEF2F7] border-b px-4 py-3 text-sm font-medium text-slate-800">
+                      <div className="hidden md:grid grid-cols-12 gap-2 bg-[#F8F9FA] border-b px-3 py-2 text-xs font-semibold text-[#6C757D]">
                         <div className="col-span-4">Rehearsal</div>
                         <div className="col-span-2">Date</div>
                         <div className="col-span-2">Time</div>

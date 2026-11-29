@@ -10,6 +10,7 @@ use App\Models\EngagementAttendance;
 use App\Models\EngagementExcuse;
 use App\Models\Trainee;
 use App\Models\User;
+use App\Services\MemberAccessPolicy;
 use App\Services\NotificationService;
 use App\Services\ScheduleConflictService;
 use Illuminate\Database\Eloquent\Collection;
@@ -51,12 +52,9 @@ final class EngagementController extends Controller
             ]);
         }
 
-        // SSFGO and Cultural Arts heads see every request; directors and members see their own group.
+        // SSFGO and Cultural Arts heads see every request; everyone else sees only events assigned to their talent group.
         if (! in_array($request->user()->role, ['ssfgo', 'cultural_arts_head'], true)) {
-            $query->forTalentGroup(
-                (string) $talentGroup,
-                $request->user()->role !== 'director',
-            );
+            $query->forTalentGroup((string) $talentGroup, false);
         }
 
         if (in_array($request->user()->role, ['scholar', 'trainee', 'student'], true)) {
@@ -179,6 +177,57 @@ final class EngagementController extends Controller
         return response()->json([
             'data' => $query->orderByDesc('session_date')->get(),
         ]);
+    }
+
+    /**
+     * GET /api/v1/engagements/attendance/roster?engagement_id=&session_date=
+     * Lists the scholars expected at one occurrence, using the same group and start-date rules saveAttendance enforces.
+     */
+    public function attendanceRoster(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'engagement_id' => ['required', 'integer', 'exists:engagements,id'],
+            'session_date' => ['required', 'date_format:Y-m-d'],
+        ]);
+        $engagement = Engagement::query()->findOrFail($data['engagement_id']);
+        if (! $this->canDirectorAccess($request, $engagement)) {
+            return response()->json(['message' => 'You are not authorized to manage this event attendance.'], 403);
+        }
+
+        $eventGroups = array_map(
+            static fn ($group): string => strtolower(str_replace('_', '-', trim((string) $group))),
+            $engagement->resolvedTalentGroupSlugs() ?? [],
+        );
+        $accessPolicy = app(MemberAccessPolicy::class);
+
+        $roster = User::query()
+            ->where('role', 'scholar')
+            ->orderBy('name')
+            ->get()
+            ->filter(function (User $scholar) use ($eventGroups): bool {
+                $group = strtolower(str_replace('_', '-', trim((string) $scholar->talent_group)));
+                return $eventGroups === [] || in_array($group, $eventGroups, true);
+            })
+            ->map(function (User $scholar) use ($data, $accessPolicy): ?array {
+                $officialScholarDate = $this->getScholarOfficialDate((int) $scholar->id);
+                if ($officialScholarDate === null || $data['session_date'] < $officialScholarDate) {
+                    return null;
+                }
+
+                return [
+                    'id' => $scholar->id,
+                    'user_id' => $scholar->id,
+                    'name' => $scholar->name,
+                    'talent_group' => $scholar->talent_group,
+                    'member_status' => $accessPolicy->statusFor($scholar),
+                    'is_active' => $accessPolicy->blockedMessage($scholar) === null,
+                    'became_scholar_at' => $officialScholarDate,
+                ];
+            })
+            ->filter()
+            ->values();
+
+        return response()->json(['data' => $roster]);
     }
 
     public function saveAttendance(Request $request, Engagement $engagement): JsonResponse

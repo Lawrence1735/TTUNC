@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { api } from '../services/api';
 import productService from '../services/productService';
 import { buildMtsReport } from '../utils/mtsReport';
+import { api } from '../services/api';
 import { Button } from './ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from './ui/card';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import { Badge } from './ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
+import { CompleteReturnDialog } from './CompleteReturnDialog';
 import { Input } from './ui/input';
-import { Checkbox } from './ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { Shirt, Music, Package, TrendingUp, Users, Search, ChevronRight, Plus, FileText } from './ui/icons';
 import { DashboardQuickStatCard } from './ui/DashboardQuickStatCard';
@@ -63,7 +63,7 @@ interface DirectorMemberProfileTabProps {
   pendingReturnItems?: any[];
   returnReviewItems?: any[];
   onUpdateInventoryItem?: (itemId: string, updates: any) => Promise<void> | void;
-  onCompleteInventoryReturn?: (itemId: string) => Promise<void> | void;
+  onCompleteInventoryReturn?: (itemId: string, pieces?: Array<{ id: number; condition: 'excellent' | 'good' | 'fair' | 'needs_repair' | 'damaged' }>) => Promise<{ status?: string } | void> | { status?: string } | void;
 }
 
 const BAND_PARTS_GRID_CONFIG = [
@@ -83,6 +83,39 @@ const GLEECLUB_PARTS_GRID_CONFIG = [
   { key: 'top', label: 'Top', sizes: ['XS', 'S', 'M', 'L', 'XL', 'XXL'] },
   { key: 'pants', label: 'Pants', sizes: ['XS', 'S', 'M', 'L', 'XL', 'XXL'] },
 ];
+
+type PhysicalUniformForm = {
+  propertyTag: string;
+  assignTo: string;
+  parts: Record<string, { enabled: boolean; size: string }>;
+};
+
+const physicalUniformDraftKey = (setKey: string) => `uniformPhysicalDraft:${setKey}`;
+
+const readPhysicalUniformDraft = (setKey: string): Partial<PhysicalUniformForm> | null => {
+  try {
+    const raw = window.sessionStorage.getItem(physicalUniformDraftKey(setKey));
+    return raw ? (JSON.parse(raw) as Partial<PhysicalUniformForm>) : null;
+  } catch {
+    return null;
+  }
+};
+
+const writePhysicalUniformDraft = (setKey: string, form: PhysicalUniformForm) => {
+  try {
+    window.sessionStorage.setItem(physicalUniformDraftKey(setKey), JSON.stringify(form));
+  } catch {
+    // Storage may be full or disabled; the dialog still works without a saved draft.
+  }
+};
+
+const clearPhysicalUniformDraft = (setKey: string) => {
+  try {
+    window.sessionStorage.removeItem(physicalUniformDraftKey(setKey));
+  } catch {
+    // Ignore storage errors; nothing else depends on this key.
+  }
+};
 
 export function DirectorMemberProfileTab({
   activeScholars,
@@ -172,30 +205,20 @@ export function DirectorMemberProfileTab({
   };
 
   const [isMarkingSelectedReturns, setIsMarkingSelectedReturns] = useState(false);
-  const [returnReviewTypeFilter, setReturnReviewTypeFilter] = useState<'all' | 'uniform' | 'instrument' | 'accessory'>('all');
-  const [mtsFrom, setMtsFrom] = useState('');
-  const [mtsTo, setMtsTo] = useState('');
-  const [isExportingMts, setIsExportingMts] = useState(false);
+  const [isExportingDisposal, setIsExportingDisposal] = useState(false);
 
-  const handleExportMts = async () => {
-    if (mtsFrom && mtsTo && mtsTo < mtsFrom) {
-      toast.error('The end date must be on or after the start date.');
-      return;
-    }
+  const handleExportDisposalReport = async () => {
     try {
-      setIsExportingMts(true);
-      const report = await productService.getTransferSlips({
-        from: mtsFrom || undefined,
-        to: mtsTo || undefined,
-      });
-      const fileRange = `${mtsFrom || 'start'}_${mtsTo || 'latest'}`;
-      buildMtsReport(report).save(`MTS-report_${fileRange}.pdf`);
+      setIsExportingDisposal(true);
+      const report = await productService.getTransferSlips();
+      buildMtsReport(report).save('MTS-report.pdf');
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Unable to export the MTS report.');
     } finally {
-      setIsExportingMts(false);
+      setIsExportingDisposal(false);
     }
   };
+  const [returnReviewTypeFilter, setReturnReviewTypeFilter] = useState<'all' | 'uniform' | 'instrument' | 'accessory'>('all');
   const allowedInventoryTypes = new Set([
     ...(!isDanceClub ? ['uniform'] : []),
     ...(isMarchingBand ? ['instrument'] : []),
@@ -357,12 +380,12 @@ export function DirectorMemberProfileTab({
       const shouldEnable = includedPartKeys
         ? includedPartKeys.includes(item.key)
         : true;
-      acc[item.key] = { enabled: shouldEnable, size: item.sizes[0], serialNumber: '' };
+      acc[item.key] = { enabled: shouldEnable, size: item.sizes[0] };
       return acc;
-    }, {} as Record<string, { enabled: boolean; size: string; serialNumber: string }>);
+    }, {} as Record<string, { enabled: boolean; size: string }>);
 
   const [showCreateUniformTemplateModal, setShowCreateUniformTemplateModal] = useState(false);
-  const [localUniformTemplates, setLocalUniformTemplates] = useState<Array<{
+  const [uniformTemplates, setUniformTemplates] = useState<Array<{
     key: string;
     setName: string;
     propertyType: string;
@@ -383,22 +406,34 @@ export function DirectorMemberProfileTab({
   });
 
   const [selectedUniformSetKey, setSelectedUniformSetKey] = useState<string | null>(null);
+  const uniformSetDetailRef = useRef<HTMLDivElement | null>(null);
+  const handleSelectUniformSet = (key: string) => {
+    setSelectedUniformSetKey(key);
+    requestAnimationFrame(() => {
+      uniformSetDetailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
   const [showAddPhysicalUniformModal, setShowAddPhysicalUniformModal] = useState(false);
   const [completingReturnId, setCompletingReturnId] = useState<string | null>(null);
+  const [returnDialogProduct, setReturnDialogProduct] = useState<{ id: string; name: string } | null>(null);
   const [localPhysicalUniforms, setLocalPhysicalUniforms] = useState<Record<string, any[]>>({});
-  const [physicalUniformForm, setPhysicalUniformForm] = useState<{
-    propertyTag: string;
-    isPersonalOwned: boolean;
-    condition: 'good';
-    assignTo: string;
-    parts: Record<string, { enabled: boolean; size: string; serialNumber: string }>;
-  }>({
+  const [physicalUniformForm, setPhysicalUniformForm] = useState<PhysicalUniformForm>({
     propertyTag: '',
-    isPersonalOwned: false,
-    condition: 'good',
     assignTo: '',
     parts: buildDefaultPartsState(),
   });
+
+  useEffect(() => {
+    productService.getUniformTemplates()
+      .then((rows) => setUniformTemplates(rows.map((row) => ({
+        key: row.set_name.trim().toLowerCase(),
+        setName: row.set_name,
+        propertyType: row.property_type,
+        dateCreated: row.created_at ? new Date(row.created_at) : new Date(),
+        includedParts: row.parts,
+      }))))
+      .catch(() => toast.error('Could not load uniform templates.'));
+  }, []);
 
   const uniformSetRows = useMemo(() => {
     const grouped = new Map<string, {
@@ -452,7 +487,7 @@ export function DirectorMemberProfileTab({
       grouped.set(key, current);
     });
 
-    localUniformTemplates.forEach((template) => {
+    uniformTemplates.forEach((template) => {
       const existing = grouped.get(template.key);
       if (existing) {
         if (!existing.propertyType) existing.propertyType = template.propertyType;
@@ -495,7 +530,7 @@ export function DirectorMemberProfileTab({
         if (dateA !== dateB) return dateB - dateA;
         return a.setName.localeCompare(b.setName);
       });
-  }, [filteredUniforms, localUniformTemplates, localPhysicalUniforms, partsGridConfig]);
+  }, [filteredUniforms, uniformTemplates, localPhysicalUniforms, partsGridConfig]);
 
   const selectedUniformSet = useMemo(
     () => (selectedUniformSetKey ? uniformSetRows.find((row) => row.key === selectedUniformSetKey) || null : null),
@@ -509,11 +544,54 @@ export function DirectorMemberProfileTab({
     return scoped.length > 0 ? scoped : partsGridConfig;
   }, [partsGridConfig, selectedUniformSet]);
 
+  const existingUniformSerials = useMemo(() => {
+    const serials = new Set<string>();
+    filteredUniforms.forEach((uniform) => {
+      String(uniform?.serialNumber || uniform?.serial_number || '')
+        .split(',')
+        .forEach((value) => {
+          const serial = value.trim().toUpperCase();
+          if (serial) serials.add(serial);
+        });
+      const parts = [
+        ...(Array.isArray(uniform?.parts) ? uniform.parts : []),
+        ...(parseUniformMeta(uniform?.description)?.parts || []),
+      ];
+      parts.forEach((part: any) => {
+        const serial = String(part?.serialNumber || '').trim().toUpperCase();
+        if (serial) serials.add(serial);
+      });
+    });
+    return serials;
+  }, [filteredUniforms]);
+
+  const previewPieceSerials = useMemo(() => {
+    const previews: Record<string, string> = {};
+    const letters = (selectedUniformSet?.setName || '').replace(/[^a-zA-Z]/g, '');
+    if (!letters) return previews;
+    const yearAndName = `${letters[0]}${letters[letters.length - 1]}`.toUpperCase() + String(new Date().getFullYear()).slice(-2);
+    const lastUsedBySeries = new Map<string, number>();
+    selectedSetParts.forEach((part) => {
+      if (!physicalUniformForm.parts[part.key]?.enabled) return;
+      const prefix = `${yearAndName}${part.key.charAt(0).toUpperCase()}`;
+      if (!lastUsedBySeries.has(prefix)) {
+        let max = 0;
+        existingUniformSerials.forEach((serial) => {
+          const sequence = serial.slice(prefix.length);
+          if (serial.startsWith(prefix) && /^\d{3}$/.test(sequence)) max = Math.max(max, Number(sequence));
+        });
+        lastUsedBySeries.set(prefix, max);
+      }
+      const next = (lastUsedBySeries.get(prefix) || 0) + 1;
+      lastUsedBySeries.set(prefix, next);
+      previews[part.key] = `${prefix}${String(next).padStart(3, '0')}`;
+    });
+    return previews;
+  }, [selectedUniformSet, selectedSetParts, physicalUniformForm.parts, existingUniformSerials]);
+
   const resetPhysicalUniformForm = () => {
     setPhysicalUniformForm({
       propertyTag: '',
-      isPersonalOwned: false,
-      condition: 'good',
       assignTo: '',
       parts: buildDefaultPartsState(selectedUniformSet?.includedParts),
     });
@@ -521,11 +599,29 @@ export function DirectorMemberProfileTab({
 
   const openAddPhysicalUniformModal = () => {
     if (!selectedUniformSet) return;
-    resetPhysicalUniformForm();
+    const saved = readPhysicalUniformDraft(selectedUniformSet.key);
+    if (saved) {
+      const defaults = buildDefaultPartsState(selectedUniformSet.includedParts);
+      setPhysicalUniformForm({
+        propertyTag: typeof saved.propertyTag === 'string' ? saved.propertyTag : '',
+        assignTo: typeof saved.assignTo === 'string' ? saved.assignTo : '',
+        parts: Object.keys(defaults).reduce((acc, key) => {
+          acc[key] = { ...defaults[key], ...(saved.parts?.[key] || {}) };
+          return acc;
+        }, {} as PhysicalUniformForm['parts']),
+      });
+    } else {
+      resetPhysicalUniformForm();
+    }
     setShowAddPhysicalUniformModal(true);
   };
 
-  const saveUniformTemplate = () => {
+  useEffect(() => {
+    if (!showAddPhysicalUniformModal || !selectedUniformSet) return;
+    writePhysicalUniformDraft(selectedUniformSet.key, physicalUniformForm);
+  }, [physicalUniformForm, showAddPhysicalUniformModal, selectedUniformSet?.key]);
+
+  const saveUniformTemplate = async () => {
     const setName = uniformTemplateForm.setName.trim();
     const key = setName.toLowerCase();
     const includedParts = Object.entries(uniformTemplateForm.includedParts)
@@ -536,16 +632,26 @@ export function DirectorMemberProfileTab({
 
     const existing = uniformSetRows.find((row) => row.key === key);
     if (!existing) {
-      setLocalUniformTemplates((prev) => ([
-        ...prev,
-        {
-          key,
-          setName,
-          propertyType: uniformTemplateForm.propertyType,
-          dateCreated: new Date(),
-          includedParts,
-        },
-      ]));
+      try {
+        const saved = await productService.createUniformTemplate({
+          set_name: setName,
+          property_type: uniformTemplateForm.propertyType,
+          parts: includedParts,
+        });
+        setUniformTemplates((prev) => [
+          ...prev.filter((template) => template.key !== key),
+          {
+            key,
+            setName: saved.set_name,
+            propertyType: saved.property_type,
+            dateCreated: saved.created_at ? new Date(saved.created_at) : new Date(),
+            includedParts: saved.parts,
+          },
+        ]);
+      } catch (error) {
+        toast.error('Could not save uniform template. Please try again.');
+        return;
+      }
     }
 
     setSelectedUniformSetKey(key);
@@ -560,12 +666,7 @@ export function DirectorMemberProfileTab({
     });
   };
 
-  const MAX_UNIFORM_SERIAL_LENGTH = 255;
-
-  const getJoinedPieceSerialLength = () => selectedSetParts
-    .filter((part) => Boolean(physicalUniformForm.parts[part.key]?.enabled))
-    .map((part) => physicalUniformForm.parts[part.key]?.serialNumber.trim() || '')
-    .join(', ').length;
+  const isPersonalOwnedSet = selectedUniformSet?.propertyType === 'personal-owned';
 
   const savePhysicalUniformDraft = async () => {
     if (!selectedUniformSet) return;
@@ -573,22 +674,19 @@ export function DirectorMemberProfileTab({
       .filter((part) => Boolean(physicalUniformForm.parts[part.key]?.enabled))
       .map((part) => ({
         key: part.key,
+        label: part.label,
         size: physicalUniformForm.parts[part.key]?.size || part.sizes[0],
-        serialNumber: physicalUniformForm.parts[part.key]?.serialNumber.trim() || '',
       }));
 
-    if (!physicalUniformForm.propertyTag.trim() || selectedParts.length === 0) return;
-    if (selectedParts.some((part) => !part.serialNumber)) return;
-
-    const combinedSerial = selectedParts.map((part) => part.serialNumber).join(', ');
-    if (combinedSerial.length > MAX_UNIFORM_SERIAL_LENGTH) return;
+    if (!isPersonalOwnedSet && !physicalUniformForm.propertyTag.trim()) return;
+    if (selectedParts.length === 0) return;
 
     const newDraft = {
       id: `draft-${Date.now()}`,
-      serialNumber: combinedSerial,
-      propertyTag: physicalUniformForm.propertyTag.trim(),
-      isPersonalOwned: physicalUniformForm.isPersonalOwned,
-      condition: physicalUniformForm.condition,
+      serialNumber: '',
+      propertyTag: isPersonalOwnedSet ? '' : physicalUniformForm.propertyTag.trim(),
+      isPersonalOwned: isPersonalOwnedSet,
+      condition: 'good' as const,
       assignTo: physicalUniformForm.assignTo,
       parts: selectedParts,
       createdAt: new Date(),
@@ -611,7 +709,13 @@ export function DirectorMemberProfileTab({
         status: newDraft.status,
         condition: newDraft.condition,
         description: metaDescription,
+        pieces: selectedParts.map((part) => ({
+          key: part.key,
+          label: part.label,
+          size: part.size,
+        })),
       }));
+      clearPhysicalUniformDraft(selectedUniformSet.key);
       setShowAddPhysicalUniformModal(false);
       return;
     }
@@ -620,6 +724,7 @@ export function DirectorMemberProfileTab({
       ...prev,
       [selectedUniformSet.key]: [...(prev[selectedUniformSet.key] || []), newDraft],
     }));
+    clearPhysicalUniformDraft(selectedUniformSet.key);
     setShowAddPhysicalUniformModal(false);
   };
 
@@ -854,41 +959,19 @@ export function DirectorMemberProfileTab({
               <CardHeader>
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
-                    <CardTitle className="text-[#880808]">Inventory Management</CardTitle>
+                    <CardTitle>Inventory Management</CardTitle>
                     <CardDescription>Manage inventory available to your talent group, assignments, and returns</CardDescription>
                   </div>
-                  <div className="flex flex-wrap items-end gap-2">
-                    <label className="flex flex-col text-xs font-semibold text-[#475569]">
-                      From
-                      <Input
-                        type="date"
-                        aria-label="MTS report start date"
-                        value={mtsFrom}
-                        onChange={(e) => setMtsFrom(e.target.value)}
-                        className="mt-1 h-9 w-40"
-                      />
-                    </label>
-                    <label className="flex flex-col text-xs font-semibold text-[#475569]">
-                      To
-                      <Input
-                        type="date"
-                        aria-label="MTS report end date"
-                        value={mtsTo}
-                        onChange={(e) => setMtsTo(e.target.value)}
-                        className="mt-1 h-9 w-40"
-                      />
-                    </label>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={handleExportMts}
-                      disabled={isExportingMts}
-                      className="h-9"
-                    >
-                      <FileText className="mr-2 h-4 w-4" />
-                      {isExportingMts ? 'Exporting…' : 'Export MTS (PDF)'}
-                    </Button>
-                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleExportDisposalReport}
+                    disabled={isExportingDisposal}
+                    className="h-9 shrink-0"
+                  >
+                    <FileText className="mr-2 h-4 w-4" />
+                    {isExportingDisposal ? 'Exporting…' : 'Export MTS (PDF)'}
+                  </Button>
                 </div>
               </CardHeader>
               <CardContent>
@@ -1057,6 +1140,10 @@ export function DirectorMemberProfileTab({
                                     className="bg-[#7A1E1E] hover:bg-[#6A1919]"
                                     disabled={completingReturnId === String(item.id)}
                                     onClick={async () => {
+                                      if (item.type === 'uniform') {
+                                        setReturnDialogProduct({ id: String(item.id), name: item.itemName || item.name || 'Uniform set' });
+                                        return;
+                                      }
                                       try {
                                         setCompletingReturnId(String(item.id));
                                         await Promise.resolve(onCompleteInventoryReturn(String(item.id)));
@@ -1088,6 +1175,18 @@ export function DirectorMemberProfileTab({
                   </div>
                 )}
 
+                <CompleteReturnDialog
+                  open={returnDialogProduct !== null}
+                  onOpenChange={(open) => { if (!open) setReturnDialogProduct(null); }}
+                  productId={returnDialogProduct ? Number(returnDialogProduct.id) : null}
+                  productName={returnDialogProduct?.name ?? 'Uniform set'}
+                  onConfirm={async (pieces) => {
+                    if (!returnDialogProduct || !onCompleteInventoryReturn) return;
+                    await Promise.resolve(onCompleteInventoryReturn(returnDialogProduct.id, pieces));
+                    setReturnDialogProduct(null);
+                  }}
+                />
+
                 {/* Uniforms Tab */}
                 {inventoryTab === 'uniforms' && (
                   <div className="space-y-4">
@@ -1097,26 +1196,6 @@ export function DirectorMemberProfileTab({
                         <p className="text-xs text-[#6c757d]">Create a template first, then open the set to create pieces, sizes, and assignment.</p>
                       </div>
                       <div className="flex flex-wrap gap-2">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          disabled={!selectedUniformSet || !selectedUniformSetEntries.some((entry: any) => String(entry?.status || '').toLowerCase() !== 'assigned')}
-                          onClick={() => {
-                            const available = selectedUniformSetEntries.find((entry: any) => String(entry?.status || '').toLowerCase() !== 'assigned');
-                            if (!available || !selectedUniformSet) return;
-                            setSelectedUniform({
-                              ...available,
-                              type: 'uniform',
-                              uniformSet: available?.uniformSet || selectedUniformSet.setName,
-                              itemName: available?.itemName || available?.name || selectedUniformSet.setName,
-                              parts: Array.isArray(available?.parts) ? available.parts : (parseUniformMeta(available?.description)?.parts || []),
-                            });
-                            setAssignScholarId('');
-                            setShowViewUniformDialog(true);
-                          }}
-                        >
-                          Assign Uniform
-                        </Button>
                         <Button
                           type="button"
                           onClick={() => setShowCreateUniformTemplateModal(true)}
@@ -1223,7 +1302,7 @@ export function DirectorMemberProfileTab({
                                   <TableRow
                                     key={row.key}
                                     className={`cursor-pointer transition-colors ${active ? 'bg-[#7A1E1E]/5' : 'hover:bg-gray-50'}`}
-                                    onClick={() => setSelectedUniformSetKey(row.key)}
+                                    onClick={() => handleSelectUniformSet(row.key)}
                                   >
                                     <TableCell className="font-medium text-[#1a1a1a]">{row.setName}</TableCell>
                                     <TableCell>
@@ -1253,7 +1332,7 @@ export function DirectorMemberProfileTab({
                         </div>
 
                         {selectedUniformSet && (
-                          <div className="grid grid-cols-1 xl:grid-cols-[1.1fr_1.3fr] gap-4 rounded-xl border border-[#e0e0e0] p-4 bg-[#fcfcfd]">
+                          <div ref={uniformSetDetailRef} className="grid grid-cols-1 xl:grid-cols-[1.1fr_1.3fr] gap-4 rounded-xl border border-[#e0e0e0] p-4 bg-[#fcfcfd]">
                             <div className="space-y-3">
                               <div>
                                 <p className="text-xs uppercase tracking-wide text-[#6c757d]">Set Detail</p>
@@ -1373,7 +1452,7 @@ export function DirectorMemberProfileTab({
                         )}
 
                         <Dialog open={showAddPhysicalUniformModal} onOpenChange={setShowAddPhysicalUniformModal}>
-                          <DialogContent className="max-w-[96vw] sm:max-w-4xl max-h-[92vh] overflow-y-auto">
+                          <DialogContent className="max-w-[96vw] sm:max-w-[960px] max-h-[92vh] flex flex-col overflow-hidden">
                             <DialogHeader>
                               <DialogTitle>Create Pieces, Sizes & Assignment</DialogTitle>
                               <DialogDescription>
@@ -1381,30 +1460,19 @@ export function DirectorMemberProfileTab({
                               </DialogDescription>
                             </DialogHeader>
 
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                              <div className="md:col-span-1">
-                                <p className="text-xs font-medium text-[#6c757d] mb-1">Property Tag <span className="text-red-600">*</span></p>
-                                <Input
-                                  value={physicalUniformForm.propertyTag}
-                                  onChange={(e) => setPhysicalUniformForm((prev) => ({ ...prev, propertyTag: e.target.value }))}
-                                  placeholder="Type property tag"
-                                  className="h-10"
-                                />
-                              </div>
-
-                              <div className="md:col-span-1 flex items-end gap-2 pb-2">
-                                <Checkbox
-                                  id="physical-uniform-personal-owned"
-                                  checked={physicalUniformForm.isPersonalOwned}
-                                  onCheckedChange={(checked) => setPhysicalUniformForm((prev) => ({ ...prev, isPersonalOwned: checked === true }))}
-                                />
-                                <label htmlFor="physical-uniform-personal-owned" className="text-sm text-[#1a1a1a]">Personal owned</label>
-                              </div>
-
-                              <div>
-                                <p className="text-xs font-medium text-[#6c757d] mb-1">Condition</p>
-                                <Input value="Good" readOnly className="h-10 bg-slate-50 text-slate-700" />
-                              </div>
+                            <div className="flex-1 min-h-0 overflow-y-auto space-y-4 pr-1">
+                            <div className="sticky top-0 z-10 bg-background grid grid-cols-1 md:grid-cols-2 gap-3 pb-2">
+                              {!isPersonalOwnedSet && (
+                                <div>
+                                  <p className="text-xs font-medium text-[#6c757d] mb-1">Property Tag <span className="text-red-600">*</span></p>
+                                  <Input
+                                    value={physicalUniformForm.propertyTag}
+                                    onChange={(e) => setPhysicalUniformForm((prev) => ({ ...prev, propertyTag: e.target.value }))}
+                                    placeholder="Type property tag"
+                                    className="h-10"
+                                  />
+                                </div>
+                              )}
 
                               <div>
                                 <p className="text-xs font-medium text-[#6c757d] mb-1">Assign To (optional)</p>
@@ -1412,7 +1480,7 @@ export function DirectorMemberProfileTab({
                                   value={physicalUniformForm.assignTo || '__none__'}
                                   onValueChange={(value) => setPhysicalUniformForm((prev) => ({ ...prev, assignTo: value === '__none__' ? '' : value }))}
                                 >
-                                  <SelectTrigger>
+                                  <SelectTrigger className="h-10 w-full">
                                     <SelectValue placeholder="Select employee" />
                                   </SelectTrigger>
                                   <SelectContent>
@@ -1428,7 +1496,7 @@ export function DirectorMemberProfileTab({
                             <div className="rounded-lg border border-[#e0e0e0] overflow-hidden">
                               <div className="px-4 py-3 border-b bg-[#f8fafc]">
                                 <p className="text-sm font-semibold text-[#1a1a1a]">Parts & Sizes</p>
-                                <p className="text-xs text-[#6c757d]">Use quick toggle buttons to include each part, pick its size, and enter its serial number.</p>
+                                <p className="text-xs text-[#6c757d]">Use quick toggle buttons to include each part and pick its size. Serials are generated on save and checked for conflicts.</p>
                               </div>
                               <div className="divide-y">
                                 {selectedSetParts.map((part) => {
@@ -1479,35 +1547,22 @@ export function DirectorMemberProfileTab({
                                           </button>
                                         ))}
                                       </div>
-                                      <Input
-                                        value={state?.serialNumber || ''}
-                                        disabled={!enabled}
-                                        onChange={(e) => setPhysicalUniformForm((prev) => ({
-                                          ...prev,
-                                          parts: {
-                                            ...prev.parts,
-                                            [part.key]: {
-                                              ...prev.parts[part.key],
-                                              serialNumber: e.target.value,
-                                            },
-                                          },
-                                        }))}
-                                        placeholder={`${part.label} serial no.`}
-                                        aria-label={`${part.label} serial number`}
-                                        className="h-9"
-                                      />
+                                      <div className="text-xs text-[#6c757d]">
+                                        <p>Serial preview</p>
+                                        <p className="font-mono text-sm font-semibold text-[#1a1a1a]">{enabled ? previewPieceSerials[part.key] || '-' : '-'}</p>
+                                      </div>
                                     </div>
                                   );
                                 })}
                               </div>
                             </div>
+                            </div>
 
-                            <DialogFooter className="flex-row justify-end gap-2">
+                            <DialogFooter className="flex-row justify-end gap-2 pt-2">
                               <Button variant="outline" onClick={() => setShowAddPhysicalUniformModal(false)}>Cancel</Button>
                               <Button
                                 onClick={() => { void savePhysicalUniformDraft(); }}
-                                disabled={!physicalUniformForm.propertyTag.trim() || !selectedSetParts.some((part) => Boolean(physicalUniformForm.parts[part.key]?.enabled)) || selectedSetParts.some((part) => Boolean(physicalUniformForm.parts[part.key]?.enabled) && !physicalUniformForm.parts[part.key]?.serialNumber.trim()) || getJoinedPieceSerialLength() > MAX_UNIFORM_SERIAL_LENGTH}
-                                title={getJoinedPieceSerialLength() > MAX_UNIFORM_SERIAL_LENGTH ? `Combined piece serials must be ${MAX_UNIFORM_SERIAL_LENGTH} characters or fewer` : undefined}
+                                disabled={(!isPersonalOwnedSet && !physicalUniformForm.propertyTag.trim()) || !selectedSetParts.some((part) => Boolean(physicalUniformForm.parts[part.key]?.enabled))}
                                 className="bg-[#7A1E1E] hover:bg-[#6A1919]"
                               >
                                 Save Physical Uniform

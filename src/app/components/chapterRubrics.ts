@@ -4,7 +4,9 @@ export interface Rubric {
   criteria: Array<{ key: string; label: string }>;
 }
 
-export function getChapterRubric(talentGroup: string, chapterNum: number): Rubric | null {
+export const TOTAL_TRAINING_CHAPTERS = 30;
+
+export function getChapterRubric(chapterNum: number): Rubric | null {
   // Universal criteria for all chapters
   const universalCriteria = [
     { key: 'understanding', label: 'Demonstrates understanding of the material' },
@@ -45,6 +47,7 @@ export function getChapterRubric(talentGroup: string, chapterNum: number): Rubri
     27: 'Career Pathways and Opportunities',
     28: 'Personal Artistry Development',
     29: 'Final Technical Assessment',
+    30: 'Final Performance Review',
   };
 
   const chapterObjectives: Record<number, string> = {
@@ -77,9 +80,10 @@ export function getChapterRubric(talentGroup: string, chapterNum: number): Rubri
     27: 'Career awareness and planning',
     28: 'Personal artistic expression',
     29: 'Final readiness assessment',
+    30: 'Comprehensive final performance validation',
   };
 
-  if (chapterNum < 1 || chapterNum > 29) {
+  if (chapterNum < 1 || chapterNum > TOTAL_TRAINING_CHAPTERS) {
     return null;
   }
 

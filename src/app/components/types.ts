@@ -1,29 +1,28 @@
-// Section A evaluation metrics (removed item 3)
+// Section A evaluation metrics (talent-group specific labels rendered in UI)
 export interface SectionA {
-  reportsOnTime: number;
-  reportsRegularly: number;
-  practicesOnTime: number;
-  practicesRegularly: number;
-  noUnnecessaryAbsence: number;
-  mastersyTasks: number;
-  maintainsCleanliness: number;
+  criterion1: number;
+  criterion2: number;
+  criterion3: number;
+  criterion4: number;
+  criterion5: number;
+  criterion6: number;
 }
 
 // Section B evaluation metrics
 export interface SectionB {
-  improvementInterest?: number;
-  performanceInterest?: number;
-  workEthic?: number;
-  initiative?: number;
-  efficiency?: number;
+  criterion1: number;
+  criterion2: number;
+  criterion3: number;
+  criterion4: number;
+  criterion5: number;
 }
 
 // Section C evaluation metrics
 export interface SectionC {
-  teamwork: number;
-  tact: number;
-  courtesy: number;
-  disposition: number;
+  criterion1: number;
+  criterion2: number;
+  criterion3: number;
+  criterion4: number;
 }
 
 // Chapter evaluation for sequential progression
@@ -59,21 +58,28 @@ export interface Evaluation {
   ratingPeriod?: string;
   scholarName?: string;
   // Evaluation sections
-  sectionA?: SectionA;
-  sectionB?: SectionB;
-  sectionC?: SectionC;
+  sectionA?: Record<string, number>;
+  sectionB?: Record<string, number>;
+  sectionC?: Record<string, number>;
   // Assessment fields
   strengths?: string;
   improvements?: string;
   recommendForRenewal?: boolean;
+  finalRecommendation?: 'accepted' | 'accepted_probation' | 'waitlisted' | 'not_qualified';
   ratedBy?: string;
   ratedDate?: string;
   adjectivalRating?: string;
   overallRating?: string;
   talentGroup?: string;
+  semester?: string;
+  academicYear?: string;
   // Chapter and evaluation type tracking
-  evaluationType?: 'chapter' | 'final' | 'gateway';
+  evaluationType?: 'chapter' | 'trainee_final' | 'scholar_renewal' | 'final' | 'gateway';
   chapterNumber?: number;
+  attemptNo?: number;
+  attemptsUsed?: number;
+  attemptsRemaining?: number;
+  isHighestAttempt?: boolean;
   isFinalEvaluation?: boolean;
   confirmationDismissed?: boolean;
   discussionDate?: string;

@@ -210,6 +210,8 @@ final class ScholarshipContractController extends Controller
             return response()->json(['message' => 'You can only schedule evaluations for scholars in your talent group.'], Response::HTTP_FORBIDDEN);
         }
 
+        $this->markReadyIfRecorded($contract);
+
         if (! in_array($contract->status, [ScholarshipContract::STATUS_READY, ScholarshipContract::STATUS_SCHEDULED, ScholarshipContract::STATUS_LAPSED], true)) {
             return response()->json(['message' => 'Only scholars ready for evaluation can be scheduled.'], Response::HTTP_CONFLICT);
         }
@@ -219,15 +221,18 @@ final class ScholarshipContractController extends Controller
             ->where('semester', $contract->semester)
             ->where('year', $contract->year)
             ->first();
-        if ($blockReason = ScholarshipRenewalEligibility::evaluationBlockReason($record)) {
+        if ($blockReason = ScholarshipRenewalEligibility::schedulingBlockReason($record)) {
             return response()->json(['message' => $blockReason], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         $isReschedule = $contract->status === ScholarshipContract::STATUS_SCHEDULED;
+        // An overdue slot has already passed without a result, so moving it needs no reason.
+        $slotPassed = $contract->evaluation_scheduled_at !== null
+            && Carbon::now()->greaterThanOrEqualTo($contract->evaluation_scheduled_at);
         $data = $request->validate([
             'evaluation_at' => ['required', 'date', 'after:now'],
             'evaluation_venue' => ['nullable', 'string', 'max:255'],
-            'reschedule_reason' => [$isReschedule ? 'required' : 'nullable', 'string', 'max:1000'],
+            'reschedule_reason' => [$isReschedule && ! $slotPassed ? 'required' : 'nullable', 'string', 'max:1000'],
         ]);
 
         $contract->loadMissing('user');
@@ -256,7 +261,7 @@ final class ScholarshipContractController extends Controller
             'status' => ScholarshipContract::STATUS_SCHEDULED,
             'evaluation_scheduled_at' => $start,
             'evaluation_venue' => $data['evaluation_venue'] ?? null,
-            'reschedule_reason' => $isReschedule ? $data['reschedule_reason'] : null,
+            'reschedule_reason' => $isReschedule ? ($data['reschedule_reason'] ?? null) : null,
             'scheduled_by' => (int) $actor->id,
             'form_snapshot' => $this->buildFormSnapshot($contract),
             // Reopening a lapsed contract discards the previous result and signatures so the scholar signs again.
@@ -278,7 +283,7 @@ final class ScholarshipContractController extends Controller
         $this->notifications->notifyUser(
             (int) $contract->user_id,
             $isReschedule ? 'Scholarship evaluation rescheduled' : 'Scholarship evaluation scheduled',
-            ($isReschedule ? 'Reason: ' . $data['reschedule_reason'] . '. ' : '')
+            ($isReschedule && ($data['reschedule_reason'] ?? null) ? 'Reason: ' . $data['reschedule_reason'] . '. ' : '')
                 . 'Review the scholarship form and contract, upload your e-signature, and submit it before your evaluation.',
             'request',
             (string) $contract->id,
@@ -316,11 +321,16 @@ final class ScholarshipContractController extends Controller
         }
 
         $contract = ScholarshipContract::query()
+            ->where('user_id', (int) $data['user_id'])
             ->where('semester', $data['semester'])
             ->where('year', (int) $data['year'])
             ->first();
 
         $awaitingSupply = 'Grades have been requested from SSFGO. Schedule the evaluation once SSFGO confirms them.';
+
+        if ($contract !== null) {
+            $this->markReadyIfRecorded($contract);
+        }
 
         if ($contract === null) {
             $contract = ScholarshipContract::query()->create([
@@ -331,9 +341,12 @@ final class ScholarshipContractController extends Controller
                 'requested_by' => (int) $actor->id,
                 'requested_at' => Carbon::now(),
             ]);
-            $this->notifyGradesRequested($contract);
+            $this->markReadyIfRecorded($contract);
+            if ($contract->status === ScholarshipContract::STATUS_GRADES_REQUESTED) {
+                $this->notifyGradesRequested($contract);
 
-            return response()->json(['message' => $awaitingSupply], Response::HTTP_CONFLICT);
+                return response()->json(['message' => $awaitingSupply], Response::HTTP_CONFLICT);
+            }
         }
 
         if ($contract->status === ScholarshipContract::STATUS_GRADES_REQUESTED) {
@@ -341,6 +354,31 @@ final class ScholarshipContractController extends Controller
         }
 
         return $this->schedule($request, $contract);
+    }
+
+    /**
+     * Grades and attendance already recorded and final make the contract ready for evaluation,
+     * so the director does not have to wait for a separate SSFGO supply step.
+     */
+    private function markReadyIfRecorded(ScholarshipContract $contract): void
+    {
+        if (! in_array($contract->status, [ScholarshipContract::STATUS_GRADES_REQUESTED, ScholarshipContract::STATUS_NOT_ELIGIBLE], true)) {
+            return;
+        }
+
+        $record = AcademicRecord::query()
+            ->where('user_id', $contract->user_id)
+            ->where('semester', $contract->semester)
+            ->where('year', $contract->year)
+            ->first();
+        if ($record === null || ScholarshipRenewalEligibility::schedulingBlockReason($record) !== null) {
+            return;
+        }
+
+        $contract->forceFill([
+            'status' => ScholarshipContract::STATUS_READY,
+            'eligibility_reason' => ScholarshipRenewalEligibility::assess($record)['reason'],
+        ])->save();
     }
 
     /** Director cancels a scheduled evaluation. The scholar is back to waiting for the schedule. */
@@ -897,16 +935,33 @@ final class ScholarshipContractController extends Controller
             ->mapWithKeys(fn (AcademicRecord $record): array => [$record->user_id . '|' . $record->semester . '|' . $record->year => true]);
 
         return $contracts->each(function (ScholarshipContract $contract) use ($recordKeys): void {
+            $this->markReadyIfRecorded($contract);
             $contract->setAttribute(
                 'has_grades',
                 $recordKeys->has($contract->user_id . '|' . $contract->semester . '|' . $contract->year),
             );
+            $this->markOverdue($contract);
         });
+    }
+
+    /** A scheduled evaluation whose slot has passed without a recorded result. */
+    private function markOverdue(ScholarshipContract $contract): void
+    {
+        $contract->setAttribute(
+            'is_overdue',
+            $contract->status === ScholarshipContract::STATUS_SCHEDULED
+                && $contract->evaluation_scheduled_at !== null
+                && Carbon::now()->greaterThanOrEqualTo($contract->evaluation_scheduled_at),
+        );
     }
 
     private function loadContract(ScholarshipContract $contract): ScholarshipContract
     {
-        return $contract->fresh(['user:id,name,student_id,talent_group_id', 'requester:id,name,suffix', 'endorser:id,name,suffix', 'approver:id,name,suffix', 'directorSigner:id,name,suffix', 'evaluator:id,name,suffix']);
+        $loaded = $contract->fresh(['user:id,name,student_id,talent_group_id', 'requester:id,name,suffix', 'endorser:id,name,suffix', 'approver:id,name,suffix', 'directorSigner:id,name,suffix', 'evaluator:id,name,suffix']);
+        $this->markReadyIfRecorded($loaded);
+        $this->markOverdue($loaded);
+
+        return $loaded;
     }
 
     /** @param array<int> $ids */

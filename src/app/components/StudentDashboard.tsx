@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Button } from './ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Badge } from './ui/badge';
@@ -12,7 +12,8 @@ import { DashboardHeader } from './DashboardHeader';
 import { Users, Sparkles, Heart, Clock, CheckCircle, XCircle, ChevronDown, CheckCircle2, Gift, Calendar, Eye, FileText } from './ui/icons';
 import { toast } from 'sonner';
 import { ImageWithFallback } from './figma/ImageWithFallback';
-import type { User, Application, Notification } from '../App';
+import type { User, Application } from '../App';
+import { hasTrainingAccessStatus } from '../utils/status';
 // ── Accessibility components (WCAG 2.1 AA / ISO 9241 / ISO 25010) ──────────────
 import { SkipToContent, EmptyState } from './accessibility';
 
@@ -20,8 +21,7 @@ interface StudentDashboardProps {
   user: User;
   onLogout: () => void;
   applications: Application[];
-  notifications: Notification[];
-  onMarkNotificationRead: (notificationId: string) => void;
+  announcements: { id: string; title: string; content: string; publishedAt: Date }[];
   unreadNotifications?: number;
   onNotificationsClick?: () => void;
 }
@@ -105,8 +105,7 @@ export function StudentDashboard({
   user,
   onLogout,
   applications,
-  notifications,
-  onMarkNotificationRead,
+  announcements,
   unreadNotifications,
   onNotificationsClick
 }: StudentDashboardProps) {
@@ -133,7 +132,7 @@ export function StudentDashboard({
     if (userApps.length === 0) return 1;
     const hasApproved = userApps.some(app => app.status === 'approved');
     if (hasApproved) {
-      if (user.trainingStatus === 'in_progress')  return 3;
+      if (hasTrainingAccessStatus(user.trainingStatus))  return 3;
       if (user.trainingStatus === 'completed')    return 4;
       return 2;
     }
@@ -162,6 +161,22 @@ export function StudentDashboard({
       setShowViewApplication(true);
       toast.info('Loading your application details...');
     }
+  };
+
+  const formatNotificationDate = (date: Date) => {
+    const now = new Date();
+    const diff = now.getTime() - date.getTime();
+    const minutes = Math.floor(diff / (1000 * 60));
+    const hours = Math.floor(diff / (1000 * 60 * 60));
+    const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+
+    if (minutes < 1) return 'Just now';
+    if (minutes < 60) return `${minutes}m ago`;
+    if (hours < 24) return `${hours}h ago`;
+    if (days === 1) return 'Yesterday';
+    if (days < 7) return `${days}d ago`;
+
+    return date.toLocaleDateString();
   };
 
   const renderStatusBadge = (status: string | undefined) => {
@@ -491,30 +506,30 @@ export function StudentDashboard({
                 </div>
               </CardHeader>
               <CardContent>
-                {notifications.length > 0 ? (
+                {announcements.length > 0 ? (
                   <ol className="space-y-4" aria-label="Recent announcements">
-                    {notifications.slice(0, 3).map((notification) => (
+                    {announcements.slice(0, 3).map((announcement) => (
                       <li
-                        key={notification.id}
-                        className="border-l-4 border-[#D4AF37] pl-4 py-2 hover:bg-gray-50 transition-colors rounded-r"
+                        key={announcement.id}
+                        className="border-l-4 border-[#D4AF37] rounded-r bg-[#fffdf7] px-4 py-3"
                       >
-                        <div className="flex items-start justify-between">
-                          <h4 className="font-medium text-sm">{notification.title}</h4>
+                        <div className="flex items-start justify-between gap-2">
+                          <h4 className="font-semibold text-sm text-[#7A1E1E] leading-5">{announcement.title}</h4>
                           <Badge
-                            variant={!notification.read ? 'default' : 'secondary'}
-                            className="text-xs"
-                            aria-label={!notification.read ? 'New, unread' : 'Read'}
+                            variant="secondary"
+                            className="text-[10px] h-5 px-2"
+                            aria-label="Announcement"
                           >
-                            {!notification.read ? 'New' : 'Read'}
+                            Announcement
                           </Badge>
                         </div>
-                        <p className="text-xs text-muted-foreground mt-1">
-                          {notification.message.substring(0, 120)}…
+                        <p className="text-xs text-muted-foreground mt-1 leading-5 break-words">
+                          {announcement.content}
                         </p>
                         <p className="text-xs text-muted-foreground mt-2 flex items-center gap-1">
                           <Calendar className="w-3 h-3" aria-hidden="true" />
-                          <time dateTime={notification.createdAt.toISOString()}>
-                            {notification.createdAt.toLocaleDateString()}
+                          <time dateTime={announcement.publishedAt.toISOString()}>
+                            {formatNotificationDate(announcement.publishedAt)}
                           </time>
                         </p>
                       </li>
@@ -525,57 +540,6 @@ export function StudentDashboard({
                     icon={<Sparkles className="w-10 h-10" />}
                     title="No announcements"
                     description="No announcements at this time."
-                  />
-                )}
-              </CardContent>
-            </Card>
-          </section>
-
-          {/* Notifications */}
-          <section aria-labelledby="notifications-section-heading">
-            <Card className="card-unc border-2 shadow-md h-full">
-              <CardHeader>
-                <div className="flex items-center gap-2">
-                  <div className="w-10 h-10 bg-[#7A1E1E]/10 rounded-lg flex items-center justify-center" aria-hidden="true">
-                    <Calendar className="w-5 h-5 text-[#7A1E1E]" />
-                  </div>
-                  <div>
-                    <CardTitle className="unc-burgundy-text" id="notifications-section-heading">Notifications</CardTitle>
-                    <CardDescription>Important updates for you</CardDescription>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent>
-                {notifications.length > 0 ? (
-                  <ol className="space-y-4" aria-label="Notifications">
-                    {notifications.slice(0, 3).map((notification) => (
-                      <li
-                        key={notification.id}
-                        className="border-l-4 border-[#7A1E1E] pl-4 py-2 hover:bg-gray-50 transition-colors rounded-r"
-                      >
-                        <div className="flex items-start justify-between">
-                          <h4 className="font-medium text-sm">{notification.title}</h4>
-                          <Badge variant="outline" className="text-xs">
-                            {notification.type}
-                          </Badge>
-                        </div>
-                        <p className="text-xs text-muted-foreground mt-1">{notification.message}</p>
-                        <div className="flex items-center space-x-4 mt-2 text-xs text-muted-foreground">
-                          <span className="flex items-center gap-1">
-                            <Clock className="w-3 h-3" aria-hidden="true" />
-                            <time dateTime={notification.createdAt.toISOString()}>
-                              {notification.createdAt.toLocaleDateString()}
-                            </time>
-                          </span>
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
-                ) : (
-                  <EmptyState
-                    icon={<Calendar className="w-10 h-10" />}
-                    title="No notifications"
-                    description="No notifications at this time."
                   />
                 )}
               </CardContent>
@@ -595,7 +559,6 @@ export function StudentDashboard({
                 {journeySteps.map((step) => {
                   const isCompleted = currentStep > step.number;
                   const isCurrent  = currentStep === step.number;
-                  const isUpcoming = currentStep < step.number;
                   const isLast     = step.number === 4;
 
                   return (
@@ -673,8 +636,8 @@ export function StudentDashboard({
                 {renderStatusBadge(viewingApplication.status)}
                 <p className="text-sm text-muted-foreground">
                   Submitted:{' '}
-                  <time dateTime={viewingApplication.appliedAt.toISOString()}>
-                    {viewingApplication.appliedAt.toLocaleDateString()}
+                  <time dateTime={viewingApplication.appliedAt ? viewingApplication.appliedAt.toISOString() : ''}>
+                    {viewingApplication.appliedAt ? viewingApplication.appliedAt.toLocaleDateString() : 'N/A'}
                   </time>
                 </p>
               </div>
@@ -687,19 +650,19 @@ export function StudentDashboard({
                 <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm bg-gray-50 p-4 rounded-lg">
                   <div>
                     <dt className="text-muted-foreground text-xs">Name</dt>
-                    <dd>{viewingApplication.personalInfo.name}</dd>
+                    <dd>{viewingApplication.personalInfo?.name || 'N/A'}</dd>
                   </div>
                   <div>
                     <dt className="text-muted-foreground text-xs">Email</dt>
-                    <dd>{viewingApplication.personalInfo.email}</dd>
+                    <dd>{viewingApplication.personalInfo?.email || 'N/A'}</dd>
                   </div>
                   <div>
                     <dt className="text-muted-foreground text-xs">Phone</dt>
-                    <dd>{viewingApplication.personalInfo.phone}</dd>
+                    <dd>{viewingApplication.personalInfo?.phone || 'N/A'}</dd>
                   </div>
                   <div className="col-span-2">
                     <dt className="text-muted-foreground text-xs">Talent Group</dt>
-                    <dd className="capitalize">{viewingApplication.talentGroup.replace('-', ' ')}</dd>
+                    <dd className="capitalize">{(viewingApplication.talentGroup || 'N/A').replace('-', ' ')}</dd>
                   </div>
                 </dl>
               </section>
@@ -719,9 +682,9 @@ export function StudentDashboard({
               {/* Documents */}
               <section aria-labelledby="app-documents-heading">
                 <h3 id="app-documents-heading" className="font-semibold mb-2">Submitted Documents</h3>
-                {viewingApplication.documents.length > 0 ? (
+                {(viewingApplication.documents || []).length > 0 ? (
                   <ul className="space-y-2" aria-label="Submitted documents">
-                    {viewingApplication.documents.map((doc, index) => (
+                    {(viewingApplication.documents || []).map((doc, index) => (
                       <li key={index} className="flex items-center gap-2 text-sm bg-gray-50 p-3 rounded">
                         <FileText className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
                         <span>{doc}</span>

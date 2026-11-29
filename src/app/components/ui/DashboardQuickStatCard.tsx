@@ -24,7 +24,7 @@ export function DashboardQuickStatCard({
   const cardClass = [
     'h-full bg-white border border-[#E2E8F0] shadow-[0px_2px_8px_0px_rgba(0,0,0,0.08)] rounded-[12px] transition-all pointer-events-auto',
     onClick ? 'cursor-pointer hover:shadow-[0_4px_12px_rgba(0,0,0,0.12)] hover:border-[#7A1E1E]' : '',
-    active ? 'ring-2 ring-[#7A1E1E] border-[#7A1E1E]' : '',
+    active ? 'border-[#7A1E1E]' : '',
     className,
   ]
     .filter(Boolean)

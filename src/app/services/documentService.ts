@@ -4,6 +4,18 @@
  */
 
 import { api } from './api';
+import { createAuthenticatedCache } from './authenticatedCache';
+
+const DOCUMENT_CACHE_TTL_MS = 20000;
+const documentCache = createAuthenticatedCache(DOCUMENT_CACHE_TTL_MS);
+
+const invalidateDocumentCache = () => {
+  documentCache.invalidate();
+};
+const cachedRead = documentCache.read;
+
+const docsKeyFromParams = (params?: { category?: string; talent_group?: string; search?: string }) =>
+  `documents?category=${params?.category ?? ''}&talent_group=${params?.talent_group ?? ''}&search=${params?.search ?? ''}`;
 
 export interface ApiDocument {
   id: number;
@@ -12,6 +24,7 @@ export interface ApiDocument {
   file_name: string | null;
   file_size: string | null;
   file_type: string | null;
+  download_url?: string;
   category: 'scholarship-contract' | 'event-request' | 'event-approval' | 'performance-report' | 'scholar-records';
   talent_group: string | null;
   related_to: string | null;
@@ -43,10 +56,13 @@ export interface UpdateDocumentPayload {
 
 const documentService = {
   getDocuments: (params?: { category?: string; talent_group?: string; search?: string }) =>
-    api.get<{ data: ApiDocument[] }>('documents', { params }).then(r => r.data.data),
+    cachedRead(docsKeyFromParams(params), () => api.get<{ data: ApiDocument[] }>('documents', { params }).then(r => r.data.data)),
 
   getDocument: (id: number) =>
-    api.get<{ data: ApiDocument }>(`documents/${id}`).then(r => r.data.data),
+    cachedRead(`documents/${id}`, () => api.get<{ data: ApiDocument }>(`documents/${id}`).then(r => r.data.data)),
+
+  downloadDocument: (id: number) =>
+    api.get<Blob>(`documents/${id}/download`, { responseType: 'blob' }).then(r => r.data),
 
   /** Upload a real file along with metadata (multipart/form-data). */
   uploadDocument: (file: File, meta: UploadDocumentPayload) => {
@@ -61,14 +77,23 @@ const documentService = {
     if (meta.tags) meta.tags.forEach(t => form.append('tags[]', t));
     return api.post<{ data: ApiDocument }>('documents', form, {
       headers: { 'Content-Type': 'multipart/form-data' },
-    }).then(r => r.data.data);
+    }).then(r => {
+      invalidateDocumentCache();
+      return r.data.data;
+    });
   },
 
   updateDocument: (id: number | string, payload: UpdateDocumentPayload) =>
-    api.patch<{ data: ApiDocument }>(`documents/${id}`, payload).then(r => r.data.data),
+    api.patch<{ data: ApiDocument }>(`documents/${id}`, payload).then(r => {
+      invalidateDocumentCache();
+      return r.data.data;
+    }),
 
   deleteDocument: (id: number | string) =>
-    api.delete(`documents/${id}`),
+    api.delete(`documents/${id}`).then((response) => {
+      invalidateDocumentCache();
+      return response;
+    }),
 };
 
 export default documentService;

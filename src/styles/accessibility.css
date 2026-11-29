@@ -349,6 +349,33 @@ iframe {
   height: auto;
 }
 
+@media print {
+  @page {
+    size: A4;
+    margin: 10mm;
+  }
+
+  body.contract-print-active * {
+    visibility: hidden;
+  }
+
+  body.contract-print-active .contract-printing,
+  body.contract-print-active .contract-printing * {
+    visibility: visible;
+  }
+
+  body.contract-print-active .contract-printing {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    border: none;
+    box-shadow: none;
+  }
+}
+
 /* Grid System - Fully Responsive */
 .grid-responsive {
   display: grid;

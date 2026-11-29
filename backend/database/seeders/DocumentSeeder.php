@@ -10,7 +10,7 @@ class DocumentSeeder extends Seeder
     public function run(): void
     {
         $now = now();
-        $adminId = DB::table('users')->where('role', 'admin')->value('id');
+        $adminId = DB::table('users')->whereIn('role', ['ssfgo', 'cultural_arts_head'])->orderByRaw("FIELD(role, 'ssfgo', 'cultural_arts_head')")->value('id');
         $bandDirId = DB::table('users')->where('email', 'director.band@unc.edu.ph')->value('id');
         $choirDirId = DB::table('users')->where('email', 'director.glee@unc.edu.ph')->value('id');
         $danceDirId = DB::table('users')->where('email', 'director.dance@unc.edu.ph')->value('id');

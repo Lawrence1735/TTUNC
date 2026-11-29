@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { ArrowLeft, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { authService } from "../services/authService";
@@ -8,8 +8,7 @@ interface AccountRecoveryProps {
   onBackToLogin?: () => void;
 }
 
-type AccountType = "student" | "teacher" | "ups-employee";
-type RecoveryAccountType = "admin" | "director" | "scholar" | "trainee";
+type RecoveryAccountType = "ssfgo" | "cultural_arts_head" | "director" | "scholar" | "trainee";
 
 export const AccountRecovery: React.FC<AccountRecoveryProps> = ({
   onBack,
@@ -23,7 +22,8 @@ export const AccountRecovery: React.FC<AccountRecoveryProps> = ({
   const [errorMessage, setErrorMessage] = useState("");
 
   const accountTypes: { key: RecoveryAccountType; label: string }[] = [
-    { key: "admin", label: "Admin" },
+    { key: "ssfgo", label: "SSFGO" },
+    { key: "cultural_arts_head", label: "Head, Cultural and Performing Arts" },
     { key: "director", label: "Director" },
     { key: "scholar", label: "Scholar" },
     { key: "trainee", label: "Trainee" },

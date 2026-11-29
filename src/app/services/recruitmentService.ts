@@ -41,7 +41,7 @@ export interface ApplicationPersonalInfo {
 export interface Application {
   id: number;
   talent_group: string;
-  status: 'pending' | 'interview_scheduled' | 'approved' | 'rejected';
+  status: 'pending' | 'interview_scheduled' | 'scheduled' | 'approved' | 'rejected';
   personal_info: ApplicationPersonalInfo;
   experience: string;
   motivation: string;

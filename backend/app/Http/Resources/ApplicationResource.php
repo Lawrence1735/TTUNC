@@ -12,13 +12,19 @@ final class ApplicationResource extends JsonResource
     public function toArray(Request $request): array
     {
         // Determine actual status:
-        // - If already approved/rejected, return that status (don't override)
-        // - If interview exists and status is pending, return 'scheduled'
+        // - Preserve final decision states (including legacy aliases)
+        // - If interview exists and status is not final, return 'scheduled'
         // - Otherwise use the column value
+        $rawStatus = strtolower((string) $this->status);
+        $approvedStates = ['approved', 'accepted', 'qualified'];
+        $rejectedStates = ['rejected', 'disapproved', 'not_qualified'];
+
         $actualStatus = $this->status;
-        if (in_array($this->status, ['approved', 'rejected'], true)) {
-            // Application already decided - keep the actual status
-            $actualStatus = $this->status;
+
+        if (in_array($rawStatus, $approvedStates, true)) {
+            $actualStatus = 'approved';
+        } elseif (in_array($rawStatus, $rejectedStates, true)) {
+            $actualStatus = 'rejected';
         } elseif ($this->relationLoaded('interview') && $this->interview !== null) {
             // Interview exists and status hasn't been decided yet
             $actualStatus = 'scheduled';

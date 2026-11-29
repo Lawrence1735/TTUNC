@@ -28,10 +28,12 @@ class TraineeSeeder extends Seeder
         foreach ($scholars as $s) {
             $user = User::where('email', $s['email'])->first();
             if (!$user) continue;
-            Trainee::create([
-                'user_id'                 => $user->id,
+            Trainee::updateOrCreate([
+                'user_id' => $user->id,
+            ], [
                 'application_id'          => null,
                 'completion_rate'         => 100,
+                'status'                  => 'completed',
                 'current_status'          => 'completed',
                 'instrument'              => $s['instrument'],
                 'voice'                   => $s['voice'],
@@ -60,10 +62,12 @@ class TraineeSeeder extends Seeder
             $application = Application::where('applicant_email', $t['email'])
                 ->where('status', 'approved')
                 ->first();
-            Trainee::create([
-                'user_id'                 => $user->id,
+            Trainee::updateOrCreate([
+                'user_id' => $user->id,
+            ], [
                 'application_id'          => $application?->id,
                 'completion_rate'         => rand(10, 40),
+                'status'                  => 'active',
                 'current_status'          => 'active',
                 'instrument'              => $t['instrument'],
                 'voice'                   => $t['voice'],

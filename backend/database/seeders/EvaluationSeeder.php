@@ -16,13 +16,13 @@ class EvaluationSeeder extends Seeder
 
         // Trainees to evaluate (scholars with decent completion)
         $toEvaluate = [
-            'juan.delacruz@unc.edu.ph'        => ['rating' => 88, 'adjectival' => 'Outstanding',       'recommend' => true,  'strengths' => 'Excellent trumpet technique and leadership.', 'improvements' => 'Continue developing sight-reading skills.'],
-            'pedro.villanueva@unc.edu.ph'     => ['rating' => 75, 'adjectival' => 'Very Satisfactory',  'recommend' => true,  'strengths' => 'Consistent attendance and team player.', 'improvements' => 'Work on tone production consistency.'],
-            'mariaclara.bautista@unc.edu.ph'  => ['rating' => 92, 'adjectival' => 'Outstanding',       'recommend' => true,  'strengths' => 'Exceptional vocal range and pitch accuracy.', 'improvements' => 'Continue breath control exercises.'],
-            'liza.fernandez@unc.edu.ph'       => ['rating' => 82, 'adjectival' => 'Outstanding',       'recommend' => true,  'strengths' => 'Strong alto foundation and musicality.', 'improvements' => 'Improve solo performance confidence.'],
-            'nico.panganiban@unc.edu.ph'      => ['rating' => 79, 'adjectival' => 'Very Satisfactory',  'recommend' => true,  'strengths' => 'Dynamic stage presence and energy.', 'improvements' => 'Focus on precision in formation transitions.'],
-            'kevin.soriano@unc.edu.ph'        => ['rating' => 71, 'adjectival' => 'Satisfactory',      'recommend' => true,  'strengths' => 'Good rhythm and coordination.', 'improvements' => 'Improve musicality and expression in choreography.'],
-            'rina.pascual@unc.edu.ph'         => ['rating' => 91, 'adjectival' => 'Outstanding',       'recommend' => true,  'strengths' => 'Exceptional baton technique and crowd engagement.', 'improvements' => 'Maintain current performance level.'],
+            'juan.delacruz@unc.edu.ph'        => ['rating' => 88, 'adjectival' => 'Highly Commendable Talent Scholar', 'recommend' => true,  'strengths' => 'Excellent trumpet technique and leadership.', 'improvements' => 'Continue developing sight-reading skills.'],
+            'pedro.villanueva@unc.edu.ph'     => ['rating' => 75, 'adjectival' => 'Qualified Talent Scholar',          'recommend' => true,  'strengths' => 'Consistent attendance and team player.', 'improvements' => 'Work on tone production consistency.'],
+            'mariaclara.bautista@unc.edu.ph'  => ['rating' => 92, 'adjectival' => 'Outstanding Talent Scholar',        'recommend' => true,  'strengths' => 'Exceptional vocal range and pitch accuracy.', 'improvements' => 'Continue breath control exercises.'],
+            'liza.fernandez@unc.edu.ph'       => ['rating' => 82, 'adjectival' => 'Qualified Talent Scholar',          'recommend' => true,  'strengths' => 'Strong alto foundation and musicality.', 'improvements' => 'Improve solo performance confidence.'],
+            'nico.panganiban@unc.edu.ph'      => ['rating' => 79, 'adjectival' => 'Qualified Talent Scholar',          'recommend' => true,  'strengths' => 'Dynamic stage presence and energy.', 'improvements' => 'Focus on precision in formation transitions.'],
+            'kevin.soriano@unc.edu.ph'        => ['rating' => 71, 'adjectival' => 'Needs Improvement',                 'recommend' => true,  'strengths' => 'Good rhythm and coordination.', 'improvements' => 'Improve musicality and expression in choreography.'],
+            'rina.pascual@unc.edu.ph'         => ['rating' => 91, 'adjectival' => 'Outstanding Talent Scholar',        'recommend' => true,  'strengths' => 'Exceptional baton technique and crowd engagement.', 'improvements' => 'Maintain current performance level.'],
         ];
 
         foreach ($toEvaluate as $email => $data) {
@@ -38,12 +38,12 @@ class EvaluationSeeder extends Seeder
             $sectionA = [
                 'reportsRegularly'       => 4,
                 'followsInstructions'    => 4,
-                'showsInitiative'        => intval($data['rating'] / 25),
+                'showsInitiative'        => max(1, min(4, (int) round($data['rating'] / 25))),
                 'workWithOthers'         => 4,
-                'maintainsAttendance'    => 5,
+                'maintainsAttendance'    => 4,
             ];
             $sectionB = [
-                'technicalSkill'         => intval($data['rating'] / 20),
+                'technicalSkill'         => max(1, min(4, (int) round($data['rating'] / 25))),
                 'musicalityOrTechnique'  => 4,
                 'stagePrescence'         => 4,
                 'adaptability'           => 3,

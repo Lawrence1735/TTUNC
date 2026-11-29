@@ -51,6 +51,35 @@ final class ScholarshipRenewalEligibility
      * Pending scholars (grades or attendance not final yet) and scholars who failed both grades and
      * performance cannot be evaluated. Scholars who fail only one part can still be evaluated.
      */
+    /**
+     * Uploaded grades that are final are enough to schedule; attendance may still be pending.
+     * Missing or waiting grades, or a known attendance rate that fails together with failing grades, block.
+     */
+    public static function schedulingBlockReason(?AcademicRecord $record): ?string
+    {
+        if ($record === null) {
+            return 'Scheduling is blocked until SSFGO uploads the scholar\'s grades for this term.';
+        }
+
+        $gradeStatus = self::assess($record)['status'];
+        if (in_array($gradeStatus, ['missing', 'waiting'], true)) {
+            return 'Scheduling is blocked until all of the scholar\'s grades are final.';
+        }
+
+        $attendance = ScholarshipRenewalAttendance::summarize(
+            (int) $record->user_id,
+            (string) $record->semester,
+            (int) $record->year,
+        );
+        $rate = $attendance['rate'];
+
+        if ($gradeStatus === 'not_eligible' && $rate !== null && $rate < ScholarshipRenewalAttendance::MINIMUM_ATTENDANCE_PERCENT) {
+            return 'Evaluation is blocked because the scholar failed both grades and performance.';
+        }
+
+        return null;
+    }
+
     public static function evaluationBlockReason(?AcademicRecord $record): ?string
     {
         if ($record === null) {

@@ -1,4 +1,13 @@
 import { api as apiClient } from '../app/services/api';
+import { createAuthenticatedCache } from '../app/services/authenticatedCache';
+
+const APPLICATION_CACHE_TTL_MS = 20000;
+const applicationCache = createAuthenticatedCache(APPLICATION_CACHE_TTL_MS);
+
+const invalidateApplicationCache = () => {
+  applicationCache.invalidate();
+};
+const cachedRead = applicationCache.read;
 
 export interface ApplicationResponse {
   id: string;
@@ -49,12 +58,17 @@ export interface ApplicationsPaginatedResponse {
 }
 
 class ApplicationClient {
+  invalidateCache(): void {
+    invalidateApplicationCache();
+  }
+
   /**
    * Submit a new application (public submission)
    */
   async submitApplication(applicationData: any): Promise<{ message: string; data: ApplicationResponse }> {
     try {
       const response = await apiClient.post('applications', applicationData);
+      invalidateApplicationCache();
       return response.data;
     } catch (err: any) {
       console.error('Failed to submit application:', err);
@@ -84,9 +98,10 @@ class ApplicationClient {
 
       const queryString = params.toString();
       const url = `recruitment/applications${queryString ? '?' + queryString : ''}`;
-      const response = await apiClient.get(url);
-
-      return response.data || { data: [], current_page: 1, per_page: 20, total: 0, last_page: 1 };
+      return cachedRead(url, async () => {
+        const response = await apiClient.get(url);
+        return response.data || { data: [], current_page: 1, per_page: 20, total: 0, last_page: 1 };
+      });
     } catch (err: any) {
       console.error('Failed to fetch applications:', err);
       throw {
@@ -102,8 +117,10 @@ class ApplicationClient {
    */
   async getApplication(applicationId: string): Promise<ApplicationResponse> {
     try {
-      const response = await apiClient.get(`recruitment/applications/${applicationId}`);
-      return response.data?.data || response.data;
+      return cachedRead(`recruitment/applications/${applicationId}`, async () => {
+        const response = await apiClient.get(`recruitment/applications/${applicationId}`);
+        return response.data?.data || response.data;
+      });
     } catch (err: any) {
       console.error(`Failed to fetch application ${applicationId}:`, err);
       throw {
@@ -120,13 +137,14 @@ class ApplicationClient {
   async scheduleInterview(
     applicationId: string,
     data: {
-      scheduled_at: string; // Date string (YYYY-MM-DD)
+      scheduled_at: string; // ISO 8601 datetime, must be in the future
       venue?: string;
       notes?: string;
     }
   ): Promise<{ message: string; interview: any }> {
     try {
       const response = await apiClient.post(`recruitment/applications/${applicationId}/schedule-interview`, data);
+      invalidateApplicationCache();
       return response.data;
     } catch (err: any) {
       console.error(`Failed to schedule interview for ${applicationId}:`, err);
@@ -149,12 +167,13 @@ class ApplicationClient {
       const response = await apiClient.post(`recruitment/applications/${applicationId}/approve`, {
         approval_notes: approvalNotes,
       });
+      invalidateApplicationCache();
       return response.data;
     } catch (err: any) {
       console.error(`Failed to approve application ${applicationId}:`, err);
       throw {
         status: err.response?.status,
-        message: err.message || 'Failed to approve application',
+        message: err.response?.data?.message || err.message || 'Failed to approve application',
         data: err.response?.data,
       };
     }
@@ -173,6 +192,7 @@ class ApplicationClient {
         denial_reason: denialReason,
         denial_feedback: denialFeedback,
       });
+      invalidateApplicationCache();
       return response.data;
     } catch (err: any) {
       console.error(`Failed to decline application ${applicationId}:`, err);

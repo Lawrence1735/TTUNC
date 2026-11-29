@@ -4,19 +4,16 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/
 import { Badge } from './ui/badge';
 import { ScrollArea } from './ui/scroll-area';
 import { Textarea } from './ui/textarea';
-import { NotificationPanel, type NotificationPagination } from './NotificationPanel';
+import { DashboardTopBar } from './DashboardTopBar';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
-import { Calendar, MapPin, Clock, Users, LogOut, Bell, Music, User, Award, GraduationCap, Settings as SettingsIcon, Lock, Download } from './ui/icons';
+import { Calendar, MapPin, Clock, Users, LogOut, Music, User, Award, GraduationCap, Lock, Download } from './ui/icons';
 import { toast } from 'sonner';
-import type { User as UserType, Notification } from '../App';
+import type { User as UserType } from '../App';
 import { getTalentGroupName } from './ui/unc-colors';
 import { 
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
 } from './ui/dropdown-menu';
 // ── Accessibility components (WCAG 2.1 AA / ISO 9241 / ISO 25010) ──────────────
 import { SkipToContent } from './accessibility';
@@ -29,6 +26,7 @@ import { isTrainingActiveStatus } from '../utils/status';
 import { getAdminLikeRoleLabel, isAdminLikeRole } from '../constants/roles';
 
 type SessionScope = 'all' | 'upcoming' | 'completed';
+type CalendarMode = 'month' | 'week' | 'day';
 
 interface EngagementDashboardProps {
   user: UserType;
@@ -36,12 +34,8 @@ interface EngagementDashboardProps {
   initialSection?: 'engagements' | 'rehearsals';
   initialRehearsalMode?: 'list' | 'calendar';
   initialRehearsalDate?: string;
-  notifications: Notification[];
-  unreadNotificationCount?: number;
-  notificationPagination?: NotificationPagination;
-  onMarkNotificationRead: (notificationId: string) => void;
-  onDeleteNotification?: (notificationId: string) => void;
-  onMarkAllNotificationsRead?: () => void;
+  unreadNotifications?: number;
+  onNotificationsClick?: () => void;
   onNavigate?: (view: 'scholar' | 'member-profile' | 'training' | 'engagement' | 'scholarship' | 'settings', tab?: 'account' | 'security' | 'administration' | 'logout') => void;
 }
 
@@ -52,18 +46,12 @@ export function EngagementDashboard({
   initialSection,
   initialRehearsalMode,
   initialRehearsalDate,
-  notifications,
-  unreadNotificationCount,
-  notificationPagination,
-  onMarkNotificationRead,
-  onDeleteNotification,
-  onMarkAllNotificationsRead,
+  unreadNotifications = 0,
+  onNotificationsClick,
   onNavigate
 }: EngagementDashboardProps) {
-  const [showNotifications, setShowNotifications] = useState(false);
   const [showLogoutConfirmation, setShowLogoutConfirmation] = useState(false);
   const [activeTab, setActiveTab] = useState<'engagements' | 'rehearsals'>(initialSection ?? 'engagements');
-  const [hiddenNotifIds, setHiddenNotifIds] = useState<string[]>([]);
   const [engagements, setEngagements] = useState<ApiEngagement[]>([]);
   const [rehearsals, setRehearsals] = useState<ApiEngagement[]>([]);
   const [attendanceRows, setAttendanceRows] = useState<EngagementAttendance[]>([]);
@@ -88,6 +76,8 @@ export function EngagementDashboard({
   const [selectedRehearsalDate, setSelectedRehearsalDate] = useState<string | null>(null);
   const [engagementScope, setEngagementScope] = useState<SessionScope>('all');
   const [rehearsalScope, setRehearsalScope] = useState<SessionScope>('all');
+  const [engagementCalendarMode, setEngagementCalendarMode] = useState<CalendarMode>('month');
+  const [rehearsalCalendarMode, setRehearsalCalendarMode] = useState<CalendarMode>('month');
 
   const refreshSessions = useCallback(async () => {
     try {
@@ -154,10 +144,6 @@ export function EngagementDashboard({
       });
     }
   }, [initialRehearsalDate]);
-
-  const visibleNotifications = notifications.filter(n => !hiddenNotifIds.includes(n.id));
-  const unreadNotifications = visibleNotifications.filter(n => !n.read);
-  const unreadCount = unreadNotificationCount ?? unreadNotifications.length;
 
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -253,6 +239,54 @@ export function EngagementDashboard({
     ? rehearsalEventsByDate.get(resolvedSelectedRehearsalDate) || []
     : [];
 
+  const getWeekDateKeys = (anchorKey: string | null) => {
+    const anchor = anchorKey ? new Date(`${anchorKey}T12:00:00`) : new Date();
+    anchor.setDate(anchor.getDate() - ((anchor.getDay() + 6) % 7));
+    return Array.from({ length: 7 }, (_, index) => {
+      const day = new Date(anchor);
+      day.setDate(anchor.getDate() + index);
+      return formatDateKey(day);
+    });
+  };
+
+  const stepCalendar = (
+    mode: CalendarMode,
+    anchorKey: string | null,
+    direction: number,
+    setViewDate: (value: { year: number; month: number }) => void,
+    setSelectedKey: (value: string) => void,
+  ) => {
+    const anchor = anchorKey ? new Date(`${anchorKey}T12:00:00`) : new Date();
+    if (mode === 'month') {
+      const next = new Date(anchor.getFullYear(), anchor.getMonth() + direction, 1);
+      setViewDate({ year: next.getFullYear(), month: next.getMonth() });
+      setSelectedKey(formatDateKey(next));
+      return;
+    }
+    anchor.setDate(anchor.getDate() + direction * (mode === 'week' ? 7 : 1));
+    setViewDate({ year: anchor.getFullYear(), month: anchor.getMonth() });
+    setSelectedKey(formatDateKey(anchor));
+  };
+
+  const renderCalendarModeToggle = (
+    mode: CalendarMode,
+    setMode: (value: CalendarMode) => void,
+  ) => (
+    <div className="mb-3 grid grid-cols-3 gap-1 rounded-md bg-white p-1" role="group" aria-label="Calendar view">
+      {(['month', 'week', 'day'] as const).map((option) => (
+        <button
+          key={option}
+          type="button"
+          aria-pressed={mode === option}
+          onClick={() => setMode(option)}
+          className={`min-h-10 rounded px-2 text-sm capitalize ${mode === option ? 'bg-[#7A1E1E] text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+        >
+          {option}
+        </button>
+      ))}
+    </div>
+  );
+
   useEffect(() => {
     if (!defaultSelectedEngagementDate) {
       if (selectedEngagementDate !== null) {
@@ -304,7 +338,11 @@ export function EngagementDashboard({
       && String(row.session_date).slice(0, 10) === date
     );
     if (attendance) return normalizeAttendanceStatus(attendance.status);
-    return isPastSession(session.date, session.time) ? 'pending_review' : 'upcoming';
+    if (!isPastSession(session.date, session.time)) return 'upcoming';
+    const excuseStatus = session.current_user_excuse?.status;
+    if (excuseStatus === 'pending') return 'pending_review';
+    if (excuseStatus === 'approved') return 'excused';
+    return 'absent';
   };
   const selectedSessionAttendanceStatus = selectedSession ? getAttendanceStatus(selectedSession) : null;
   const hasSelectedSessionAttendance = selectedSessionAttendanceStatus !== null
@@ -425,10 +463,6 @@ export function EngagementDashboard({
     }
   };
 
-  const handleMarkNotificationRead = (notificationId: string) => {
-    onMarkNotificationRead(notificationId);
-  };
-
   // Scroll to section function
   const scrollToSection = (sectionId: string) => {
     const element = document.getElementById(sectionId);
@@ -460,52 +494,57 @@ export function EngagementDashboard({
     }
 
     return (
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-[#E2E8F0] text-left text-[#6c757d]">
-              <th className="py-2 pr-3 font-medium">Session</th>
-              <th className="py-2 pr-3 font-medium">Date</th>
-              <th className="py-2 pr-3 font-medium">Time</th>
-              <th className="py-2 pr-3 font-medium">Venue</th>
-              <th className="py-2 font-medium">Attendance</th>
-            </tr>
-          </thead>
-          <tbody>
+      <div className="rounded-lg border border-[#E2E8F0] overflow-hidden">
+        <div className="hidden md:grid grid-cols-12 gap-3 bg-[#F8F9FA] px-4 py-3 text-xs font-medium text-[#6c757d]">
+          <div className="col-span-4">Session</div>
+          <div className="col-span-2">Date</div>
+          <div className="col-span-2">Time</div>
+          <div className="col-span-2">Venue</div>
+          <div className="col-span-2">Attendance</div>
+        </div>
+        <ScrollArea className="max-h-[500px]">
+          <ul className="divide-y divide-[#E2E8F0]">
             {rows.map((session) => {
               const attendance = getAttendanceStatus(session);
               return (
-                <tr
+                <li
                   key={`${session.id}-${session.occurrence_date ?? session.date}`}
-                  className="border-b border-[#F1F5F9] cursor-pointer hover:bg-[#F8FAFC]"
+                  className="grid grid-cols-1 md:grid-cols-12 gap-2 md:gap-3 px-4 py-3 cursor-pointer hover:bg-[#F8FAFC] text-sm"
                   onClick={() => {
                     setSelectedSession(session);
                     setShowSessionDetails(true);
                   }}
                 >
-                  <td className="py-3 pr-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium text-[#1A1A1A]">{session.event_name}</span>
-                    </div>
+                  <div className="md:col-span-4 min-w-0">
+                    <span className="font-medium text-[#1A1A1A] break-words">{session.event_name}</span>
                     {session.current_user_excuse?.status && (
-                      <span className={`mt-1 inline-flex text-[11px] font-medium ${getExcuseTextClass(session.current_user_excuse.status)}`}>
+                      <span className={`mt-1 block text-[11px] font-medium ${getExcuseTextClass(session.current_user_excuse.status)}`}>
                         {formatExcuseStatus(session.current_user_excuse.status)}
                       </span>
                     )}
-                  </td>
-                  <td className="py-3 pr-3 text-[#6c757d]">{new Date(session.date).toLocaleDateString()}</td>
-                  <td className="py-3 pr-3 text-[#6c757d]">{formatSessionTime(session.time)}</td>
-                  <td className="py-3 pr-3 text-[#6c757d] max-w-[220px] truncate">{session.venue}</td>
-                  <td className="py-3">
+                  </div>
+                  <div className="md:col-span-2 flex items-center gap-1.5 text-[#6c757d]">
+                    <Calendar className="w-3.5 h-3.5 shrink-0 md:hidden" aria-hidden="true" />
+                    {new Date(session.date).toLocaleDateString()}
+                  </div>
+                  <div className="md:col-span-2 flex items-center gap-1.5 text-[#6c757d]">
+                    <Clock className="w-3.5 h-3.5 shrink-0 md:hidden" aria-hidden="true" />
+                    {formatSessionTime(session.time)}
+                  </div>
+                  <div className="md:col-span-2 flex items-center gap-1.5 text-[#6c757d] min-w-0">
+                    <MapPin className="w-3.5 h-3.5 shrink-0 md:hidden" aria-hidden="true" />
+                    <span className="truncate">{session.venue}</span>
+                  </div>
+                  <div className="md:col-span-2">
                     <Badge className={`${getAttendanceBadgeClass(attendance)} border`}>
                       {formatAttendanceLabel(attendance)}
                     </Badge>
-                  </td>
-                </tr>
+                  </div>
+                </li>
               );
             })}
-          </tbody>
-        </table>
+          </ul>
+        </ScrollArea>
       </div>
     );
   };
@@ -516,129 +555,47 @@ export function EngagementDashboard({
       <SkipToContent />
 
       {/* Header */}
-      <header className="h-20 bg-white border-b border-[#E2E8F0] sticky top-0 z-50 flex items-center" role="banner">
-        <div className="w-full max-w-[1440px] mx-auto px-4 md:px-[70px] flex items-center justify-between">
-            {/* Left Section - Logo and Title */}
-            <div>
-              <div>
-                <h1 className="text-xl leading-tight">
-                  <span className="font-bold text-[#0F172A]">Talent</span>
-                  <span className="text-[#0F172A]">Track</span>
-                  <span className="font-bold text-[#7A1E1E]">UNC</span>
-                </h1>
-                <p className="text-xs text-muted-foreground">
-                  {isAdminLikeRole(user.role) ? (user.role === "ssfgo" ? "SSFGO Dashboard" : "Cultural Arts Head Dashboard")
-                    : user.role === "director"
-                      ? "Director Dashboard"
-                      : user.role === "trainee" || isTrainingActiveStatus(user.trainingStatus)
-                        ? "Trainee Dashboard"
-                        : user.role === "student"
-                          ? "Student Dashboard"
-                          : "Scholar Dashboard"}
-                </p>
-              </div>
-            </div>
-            
-            {/* Right Section */}
-            <div className="flex items-center gap-3">
-              {/* Notification Bell */}
-              <div className="relative">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setShowNotifications(!showNotifications)}
-                  className="relative w-9 h-9 p-0 flex items-center justify-center rounded-lg border border-[#E2E8F0] bg-white hover:border-[#7A1E1E] hover:text-[#7A1E1E] text-[#475569] transition-colors"
-                  aria-label={
-                    unreadCount > 0
-                      ? `Notifications — ${unreadCount} unread`
-                      : 'Notifications — no unread'
-                  }
-                  aria-expanded={showNotifications}
-                  aria-haspopup="dialog"
-                >
-                  <Bell className="w-4 h-4" aria-hidden="true" />
-                  {unreadCount > 0 && (
-                    <Badge className="absolute -top-1 -right-1 h-4 w-4 flex items-center justify-center p-0 bg-[#7A1E1E] text-white text-[9px] font-bold" aria-hidden="true">
-                      {unreadCount > 99 ? '99+' : unreadCount}
-                    </Badge>
-                  )}
-                </Button>
-
-                {showNotifications && (
-                  <NotificationPanel
-                    notifications={visibleNotifications}
-                    pagination={notificationPagination}
-                    onMarkAsRead={handleMarkNotificationRead}
-                    onMarkAllAsRead={() => {
-                      if (onMarkAllNotificationsRead) {
-                        onMarkAllNotificationsRead();
-                        return;
-                      }
-                      visibleNotifications.filter(n => !n.read).forEach(n => onMarkNotificationRead(n.id));
-                    }}
-                    onDeleteNotification={(id) => {
-                      if (onDeleteNotification) {
-                        onDeleteNotification(id);
-                        return;
-                      }
-                      setHiddenNotifIds(prev => [...prev, id]);
-                    }}
-                    onClose={() => setShowNotifications(false)}
-                  />
-                )}
-              </div>
-
-              {/* User Info */}
-              <div className="hidden md:flex items-center gap-2.5 pl-3 border-l border-[#E2E8F0]">
-                <div className="w-8 h-8 rounded-full bg-[#F9EAEA] border border-[#7A1E1E]/20 flex items-center justify-center flex-shrink-0">
-                  <User className="w-4 h-4 text-[#7A1E1E]" aria-hidden="true" />
-                </div>
-                <div className="text-right">
-                  <p className="text-[13px] font-semibold text-[#0F172A] leading-tight">{user.name}</p>
-                  <p className="text-[11px] text-[#64748B] leading-none mt-0.5">
-                    {user.talentGroup
-                      ? getTalentGroupName(user.talentGroup)
-                      : isAdminLikeRole(user.role)
-                        ? getAdminLikeRoleLabel(user.role)
-                        : user.role === 'director'
-                          ? 'Director'
-                          : user.role === 'scholar'
-                            ? 'Scholar'
-                              : user.role === 'trainee' || isTrainingActiveStatus(user.trainingStatus)
-                              ? 'Trainee'
-                              : 'Student'}
-                  </p>
-                </div>
-              </div>
-              
-              {/* Settings Dropdown */}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button 
-                    variant="outline" 
-                    size="default" 
-                    className="flex items-center gap-1.5 border border-[#7A1E1E] rounded-lg px-3 py-1.5 text-sm font-medium text-[#7A1E1E] hover:bg-[#7A1E1E] hover:text-white transition-colors duration-200 h-auto min-h-0"
-                    aria-label="Open settings menu"
-                  >
-                    <SettingsIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">Settings</span>
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56">
-                  <DropdownMenuLabel>My Account</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => onNavigate?.('settings', 'account')}>
-                    <User className="w-4 h-4 mr-2" aria-hidden="true" />Account Settings                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => onNavigate?.('settings', 'security')}>
-                    <Lock className="w-4 h-4 mr-2" aria-hidden="true" />Security                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => setShowLogoutConfirmation(true)} variant="destructive">
-                    <LogOut className="w-4 h-4 mr-2" aria-hidden="true" />Logout                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-        </div>
-      </header>
+      <div className="sticky top-0 z-50">
+      <DashboardTopBar
+        subtitle={isAdminLikeRole(user.role) ? (user.role === "ssfgo" ? "SSFGO Dashboard" : "Cultural Arts Head Dashboard")
+          : user.role === "director"
+            ? "Director Dashboard"
+            : user.role === "trainee" || isTrainingActiveStatus(user.trainingStatus)
+              ? "Trainee Dashboard"
+              : user.role === "student"
+                ? "Student Dashboard"
+                : "Scholar Dashboard"}
+        userName={user.name}
+        userRoleLabel={user.talentGroup
+          ? getTalentGroupName(user.talentGroup)
+          : isAdminLikeRole(user.role)
+            ? getAdminLikeRoleLabel(user.role)
+            : user.role === 'director'
+              ? 'Director'
+              : user.role === 'scholar'
+                ? 'Scholar'
+                : user.role === 'trainee' || isTrainingActiveStatus(user.trainingStatus)
+                  ? 'Trainee'
+                  : 'Student'}
+        unreadNotifications={unreadNotifications}
+        onNotificationsClick={onNotificationsClick}
+        menuContent={(
+          <>
+            <DropdownMenuLabel>My Account</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => onNavigate?.('settings', 'account')}>
+              <User className="w-4 h-4 mr-2" aria-hidden="true" />Account Settings
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => onNavigate?.('settings', 'security')}>
+              <Lock className="w-4 h-4 mr-2" aria-hidden="true" />Security
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => setShowLogoutConfirmation(true)} variant="destructive">
+              <LogOut className="w-4 h-4 mr-2" aria-hidden="true" />Logout
+            </DropdownMenuItem>
+          </>
+        )}
+      />
 
       {/* Dashboard Navigation - Tabs below header */}
       {onNavigate && (
@@ -671,47 +628,40 @@ export function EngagementDashboard({
           </div>
         </nav>
       )}
+      </div>
 
       <main id="main-content" className="w-full max-w-[1440px] mx-auto px-4 md:px-[70px] py-6">
         {/* Tabs for Engagements and Rehearsals */}
-        <div className="mb-6">
-          <div className="flex space-x-1 pb-2" role="tablist" aria-label="Engagement views">
-            <button
-              role="tab"
-              onClick={() => setActiveTab('engagements')}
-              aria-selected={activeTab === 'engagements'}
-              aria-controls="panel-engagements"
-              className={`shrink-0 whitespace-nowrap flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors min-h-[44px] ${
-                activeTab === 'engagements'
-                  ? 'bg-[#7A1E1E] text-white'
-                  : 'text-[#6c757d] hover:bg-gray-100 hover:text-[#1a1a1a]'
-              }`}
-            >
-              <Calendar className="w-4 h-4 shrink-0" aria-hidden="true" />
-              Engagements
-            </button>
-            <button
-              role="tab"
-              onClick={() => setActiveTab('rehearsals')}
-              aria-selected={activeTab === 'rehearsals'}
-              aria-controls="panel-rehearsals"
-              className={`shrink-0 whitespace-nowrap flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors min-h-[44px] ${
-                activeTab === 'rehearsals'
-                  ? 'bg-[#7A1E1E] text-white'
-                  : 'text-[#6c757d] hover:bg-gray-100 hover:text-[#1a1a1a]'
-              }`}
-            >
-              <Music className="w-4 h-4 shrink-0" aria-hidden="true" />
-              Rehearsals
-            </button>
-          </div>
+        <div className="flex overflow-x-auto scrollbar-hide gap-2 pb-1 mb-6" role="tablist" aria-label="Engagement views">
+          <Button
+            role="tab"
+            aria-selected={activeTab === 'engagements'}
+            aria-controls="panel-engagements"
+            variant={activeTab === 'engagements' ? 'default' : 'outline'}
+            onClick={() => setActiveTab('engagements')}
+            className={`shrink-0 whitespace-nowrap ${activeTab === 'engagements' ? 'bg-[#7A1E1E] text-white hover:bg-[#6A1919]' : 'border-[#E0E0E0] text-[#6C757D] hover:bg-[#F8F9FA]'}`}
+          >
+            <Calendar className="w-4 h-4 mr-2" aria-hidden="true" />
+            External Engagements
+          </Button>
+          <Button
+            role="tab"
+            aria-selected={activeTab === 'rehearsals'}
+            aria-controls="panel-rehearsals"
+            variant={activeTab === 'rehearsals' ? 'default' : 'outline'}
+            onClick={() => setActiveTab('rehearsals')}
+            className={`shrink-0 whitespace-nowrap ${activeTab === 'rehearsals' ? 'bg-[#7A1E1E] text-white hover:bg-[#6A1919]' : 'border-[#E0E0E0] text-[#6C757D] hover:bg-[#F8F9FA]'}`}
+          >
+            <Music className="w-4 h-4 mr-2" aria-hidden="true" />
+            Rehearsals
+          </Button>
         </div>
 
         {/* Engagements Tab Content */}
         {activeTab === 'engagements' && (
           <div id="panel-engagements" role="tabpanel" aria-label="Engagements">
             {/* Quick Stats */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8 max-w-3xl">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 w-full max-w-4xl mb-8">
               <DashboardQuickStatCard
                 label="Upcoming Engagements"
                 value={upcomingEngagements.length}
@@ -725,14 +675,12 @@ export function EngagementDashboard({
                 active={engagementScope === 'completed'}
                 onClick={() => toggleScope(setEngagementScope, engagementScope, 'completed', 'engagement-table')}
               />
-            </div>
 
-            {/* Welcome Section */}
-            <div className="mb-8">
-              <h2 className="mb-2 text-[#880808]">External Engagements</h2>
-              <p className="text-muted-foreground">
-                View accepted external performance requests and events.
-              </p>
+              <DashboardQuickStatCard
+                label="Total Engagements"
+                value={engagements.length}
+                onClick={() => setEngagementScope('all')}
+              />
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)] gap-6 items-start">
@@ -741,9 +689,12 @@ export function EngagementDashboard({
                   <CardHeader>
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                       <div>
-                        <CardTitle className="text-[#880808]" id="engagement-table-heading">Engagements</CardTitle>
+                        <CardTitle className="text-black font-bold flex items-center" id="engagement-table-heading">
+                          <Calendar className="w-4 h-4 mr-2" />
+                          External Engagements
+                        </CardTitle>
                         <CardDescription className="text-[#6c757d]">
-                          Upcoming and past engagements in one table. Tap a row to view details and attendance.
+                          View approved external performance requests and events.
                         </CardDescription>
                       </div>
                       <div className="flex gap-2">
@@ -774,39 +725,40 @@ export function EngagementDashboard({
                         engagementScope === 'all' ? 'No engagements available' : `No ${engagementScope} engagements`,
                       )
                     ) : (
-                      <div className="grid grid-cols-1 xl:grid-cols-[320px_1fr] gap-4">
-                        <div className="border rounded-lg p-4 bg-[#F8FAFC]">
+                      <div className="grid grid-cols-1 xl:grid-cols-[360px_1fr] gap-4">
+                        <div className="border border-[#E2E8F0] rounded-lg p-4 bg-white">
                           <div className="flex items-center justify-between mb-3">
                             <button
-                              onClick={() => setEngagementCalendarViewDate((prev) => {
-                                const d = new Date(prev.year, prev.month - 1, 1);
-                                return { year: d.getFullYear(), month: d.getMonth() };
-                              })}
+                              onClick={() => stepCalendar(engagementCalendarMode, resolvedSelectedEngagementDate, -1, setEngagementCalendarViewDate, setSelectedEngagementDate)}
                               className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 text-slate-500 font-bold"
                               type="button"
-                              aria-label="Previous month"
+                              aria-label={`Previous ${engagementCalendarMode}`}
                             >
                               ‹
                             </button>
-                            <span className="text-sm font-semibold text-[#1A1A1A]">
-                              {new Date(engagementCalendarViewDate.year, engagementCalendarViewDate.month, 1).toLocaleDateString('en-US', {
-                                month: 'long',
-                                year: 'numeric',
-                              })}
+                            <span className="text-sm font-semibold text-[#1A1A1A] text-center">
+                              {engagementCalendarMode === 'month'
+                                ? new Date(engagementCalendarViewDate.year, engagementCalendarViewDate.month, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+                                : engagementCalendarMode === 'week'
+                                  ? (() => {
+                                    const keys = getWeekDateKeys(resolvedSelectedEngagementDate);
+                                    return `${new Date(`${keys[0]}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - ${new Date(`${keys[6]}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+                                  })()
+                                  : new Date(`${resolvedSelectedEngagementDate ?? formatDateKey(new Date())}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
                             </span>
                             <button
-                              onClick={() => setEngagementCalendarViewDate((prev) => {
-                                const d = new Date(prev.year, prev.month + 1, 1);
-                                return { year: d.getFullYear(), month: d.getMonth() };
-                              })}
+                              onClick={() => stepCalendar(engagementCalendarMode, resolvedSelectedEngagementDate, 1, setEngagementCalendarViewDate, setSelectedEngagementDate)}
                               className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 text-slate-500 font-bold"
                               type="button"
-                              aria-label="Next month"
+                              aria-label={`Next ${engagementCalendarMode}`}
                             >
                               ›
                             </button>
                           </div>
 
+                          {renderCalendarModeToggle(engagementCalendarMode, setEngagementCalendarMode)}
+
+                          {engagementCalendarMode === 'month' && (<>
                           <div className="grid grid-cols-7 mb-2">
                             {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((day) => (
                               <div key={day} className="text-center text-[10px] font-semibold text-slate-400 py-1">{day}</div>
@@ -857,6 +809,34 @@ export function EngagementDashboard({
                               );
                             })()}
                           </div>
+                          </>)}
+
+                          {engagementCalendarMode !== 'month' && (
+                            <div className={`grid gap-2 ${engagementCalendarMode === 'week' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+                              {(engagementCalendarMode === 'day'
+                                ? [resolvedSelectedEngagementDate ?? formatDateKey(new Date())]
+                                : getWeekDateKeys(resolvedSelectedEngagementDate)
+                              ).map((dateKey) => {
+                                  const dayEvents = engagementEventsByDate.get(dateKey) ?? [];
+                                  const isSelected = resolvedSelectedEngagementDate === dateKey;
+                                  return (
+                                    <button
+                                      key={dateKey}
+                                      type="button"
+                                      onClick={() => setSelectedEngagementDate(dateKey)}
+                                      className={`min-h-16 rounded-md border p-3 text-left ${isSelected ? 'border-[#7A1E1E] bg-[#F9EAEA]' : 'border-slate-200 bg-white hover:border-slate-400'}`}
+                                    >
+                                      <span className="block text-sm font-semibold text-slate-800">
+                                        {new Date(`${dateKey}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
+                                      </span>
+                                      <span className="mt-1 block text-xs text-slate-500">
+                                        {dayEvents.length ? `${dayEvents.length} engagement${dayEvents.length === 1 ? '' : 's'}` : 'No engagements'}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                            </div>
+                          )}
                         </div>
 
                         <Card className="border-[#E2E8F0]">
@@ -951,7 +931,7 @@ export function EngagementDashboard({
         {activeTab === 'rehearsals' && (
           <div id="panel-rehearsals" role="tabpanel" aria-label="Rehearsals">
             {/* Quick Stats */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8 max-w-3xl">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 w-full max-w-4xl mb-8">
               <DashboardQuickStatCard
                 label="Upcoming Rehearsals"
                 value={upcomingRehearsals.length}
@@ -965,14 +945,12 @@ export function EngagementDashboard({
                 active={rehearsalScope === 'completed'}
                 onClick={() => toggleScope(setRehearsalScope, rehearsalScope, 'completed', 'rehearsal-table')}
               />
-            </div>
 
-            {/* Welcome Section */}
-            <div className="mb-8">
-              <h2 className="mb-2 text-[#880808]">Practice & Rehearsals</h2>
-              <p className="text-muted-foreground">
-                View scheduled practice sessions and rehearsals. Director schedules these sessions directly.
-              </p>
+              <DashboardQuickStatCard
+                label="Total Rehearsals"
+                value={rehearsals.length}
+                onClick={() => setRehearsalScope('all')}
+              />
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)] gap-6 items-start">
@@ -981,9 +959,12 @@ export function EngagementDashboard({
                   <CardHeader>
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                       <div>
-                        <CardTitle className="text-[#880808]" id="rehearsal-table-heading">Rehearsals</CardTitle>
+                        <CardTitle className="text-black font-bold flex items-center" id="rehearsal-table-heading">
+                          <Music className="w-4 h-4 mr-2" />
+                          Practice & Rehearsals
+                        </CardTitle>
                         <CardDescription className="text-[#6c757d]">
-                          Upcoming and past rehearsals in one table. Tap a row to view details and attendance.
+                          View scheduled practice sessions and rehearsal updates.
                         </CardDescription>
                       </div>
                       <div className="flex gap-2">
@@ -1014,39 +995,40 @@ export function EngagementDashboard({
                         rehearsalScope === 'all' ? 'No rehearsals available' : `No ${rehearsalScope} rehearsals`,
                       )
                     ) : (
-                      <div className="grid grid-cols-1 xl:grid-cols-[320px_1fr] gap-4">
-                        <div className="border rounded-lg p-4 bg-[#F8FAFC]">
+                      <div className="grid grid-cols-1 xl:grid-cols-[360px_1fr] gap-4">
+                        <div className="border border-[#E2E8F0] rounded-lg p-4 bg-white">
                           <div className="flex items-center justify-between mb-3">
                             <button
-                              onClick={() => setRehearsalCalendarViewDate((prev) => {
-                                const d = new Date(prev.year, prev.month - 1, 1);
-                                return { year: d.getFullYear(), month: d.getMonth() };
-                              })}
+                              onClick={() => stepCalendar(rehearsalCalendarMode, resolvedSelectedRehearsalDate, -1, setRehearsalCalendarViewDate, setSelectedRehearsalDate)}
                               className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 text-slate-500 font-bold"
                               type="button"
-                              aria-label="Previous month"
+                              aria-label={`Previous ${rehearsalCalendarMode}`}
                             >
                               ‹
                             </button>
-                            <span className="text-sm font-semibold text-[#1A1A1A]">
-                              {new Date(rehearsalCalendarViewDate.year, rehearsalCalendarViewDate.month, 1).toLocaleDateString('en-US', {
-                                month: 'long',
-                                year: 'numeric',
-                              })}
+                            <span className="text-sm font-semibold text-[#1A1A1A] text-center">
+                              {rehearsalCalendarMode === 'month'
+                                ? new Date(rehearsalCalendarViewDate.year, rehearsalCalendarViewDate.month, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+                                : rehearsalCalendarMode === 'week'
+                                  ? (() => {
+                                    const keys = getWeekDateKeys(resolvedSelectedRehearsalDate);
+                                    return `${new Date(`${keys[0]}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - ${new Date(`${keys[6]}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+                                  })()
+                                  : new Date(`${resolvedSelectedRehearsalDate ?? formatDateKey(new Date())}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
                             </span>
                             <button
-                              onClick={() => setRehearsalCalendarViewDate((prev) => {
-                                const d = new Date(prev.year, prev.month + 1, 1);
-                                return { year: d.getFullYear(), month: d.getMonth() };
-                              })}
+                              onClick={() => stepCalendar(rehearsalCalendarMode, resolvedSelectedRehearsalDate, 1, setRehearsalCalendarViewDate, setSelectedRehearsalDate)}
                               className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-200 text-slate-500 font-bold"
                               type="button"
-                              aria-label="Next month"
+                              aria-label={`Next ${rehearsalCalendarMode}`}
                             >
                               ›
                             </button>
                           </div>
 
+                          {renderCalendarModeToggle(rehearsalCalendarMode, setRehearsalCalendarMode)}
+
+                          {rehearsalCalendarMode === 'month' && (<>
                           <div className="grid grid-cols-7 mb-2">
                             {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((day) => (
                               <div key={day} className="text-center text-[10px] font-semibold text-slate-400 py-1">{day}</div>
@@ -1097,6 +1079,34 @@ export function EngagementDashboard({
                               );
                             })()}
                           </div>
+                          </>)}
+
+                          {rehearsalCalendarMode !== 'month' && (
+                            <div className={`grid gap-2 ${rehearsalCalendarMode === 'week' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+                              {(rehearsalCalendarMode === 'day'
+                                ? [resolvedSelectedRehearsalDate ?? formatDateKey(new Date())]
+                                : getWeekDateKeys(resolvedSelectedRehearsalDate)
+                              ).map((dateKey) => {
+                                  const dayEvents = rehearsalEventsByDate.get(dateKey) ?? [];
+                                  const isSelected = resolvedSelectedRehearsalDate === dateKey;
+                                  return (
+                                    <button
+                                      key={dateKey}
+                                      type="button"
+                                      onClick={() => setSelectedRehearsalDate(dateKey)}
+                                      className={`min-h-16 rounded-md border p-3 text-left ${isSelected ? 'border-[#7A1E1E] bg-[#F9EAEA]' : 'border-slate-200 bg-white hover:border-slate-400'}`}
+                                    >
+                                      <span className="block text-sm font-semibold text-slate-800">
+                                        {new Date(`${dateKey}T12:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
+                                      </span>
+                                      <span className="mt-1 block text-xs text-slate-500">
+                                        {dayEvents.length ? `${dayEvents.length} rehearsal${dayEvents.length === 1 ? '' : 's'}` : 'No rehearsals'}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                            </div>
+                          )}
                         </div>
 
                         <Card className="border-[#E2E8F0]">
@@ -1189,7 +1199,7 @@ export function EngagementDashboard({
       </main>
 
       <Dialog open={showSessionDetails} onOpenChange={setShowSessionDetails}>
-        <DialogContent className="max-w-[95vw] sm:max-w-xl">
+        <DialogContent className="max-w-[95vw] sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle className="text-[#880808]">Session Details</DialogTitle>
             <DialogDescription>
@@ -1197,9 +1207,9 @@ export function EngagementDashboard({
             </DialogDescription>
           </DialogHeader>
           {selectedSession && (
-            <div className="space-y-4">
+            <div className="space-y-5">
               <div className="flex items-center justify-between gap-2">
-                <h4 className="font-semibold text-[#1A1A1A]">{selectedSession.event_name}</h4>
+                <h3 className="font-semibold text-[#1A1A1A]">{selectedSession.event_name}</h3>
                 <Badge className={`${getAttendanceBadgeClass(getAttendanceStatus(selectedSession))} border`}>
                   {formatAttendanceLabel(getAttendanceStatus(selectedSession))}
                 </Badge>
@@ -1207,7 +1217,7 @@ export function EngagementDashboard({
               {selectedSession.current_user_excuse && (
                 <div className="flex items-center justify-between p-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]">
                   <div>
-                    <p className="text-xs text-[#64748B]">Excuse Status</p>
+                    <p className="text-xs text-[#9E9E9E]">Excuse Status</p>
                     {selectedSession.current_user_excuse.review_notes && (
                       <p className="text-sm text-[#1A1A1A] mt-1">{`Director's note: ${selectedSession.current_user_excuse.review_notes}`}</p>
                     )}
@@ -1244,23 +1254,29 @@ export function EngagementDashboard({
                   </Badge>
                 </div>
               )}
-              {selectedSession.description && (
-                <p className="text-sm text-[#6c757d]">{selectedSession.description}</p>
-              )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-                <div className="flex items-center gap-2 text-[#6c757d]">
-                  <Calendar className="w-4 h-4" />
-                  <span>{new Date(selectedSession.date).toLocaleDateString()}</span>
+              <section className="space-y-3">
+                <h4 className="text-sm font-semibold text-[#7A1E1E]">Session Information</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <p className="text-xs text-[#9E9E9E]">Date</p>
+                    <p className="mt-1 flex items-center gap-2 text-[#1A1A1A]"><Calendar className="w-4 h-4 text-[#6c757d]" />{new Date(selectedSession.date).toLocaleDateString()}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-[#9E9E9E]">Time</p>
+                    <p className="mt-1 flex items-center gap-2 text-[#1A1A1A]"><Clock className="w-4 h-4 text-[#6c757d]" />{formatSessionTime(selectedSession.time)}</p>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <p className="text-xs text-[#9E9E9E]">Venue</p>
+                    <p className="mt-1 flex items-center gap-2 text-[#1A1A1A]"><MapPin className="w-4 h-4 text-[#6c757d]" />{selectedSession.venue}</p>
+                  </div>
+                  {selectedSession.description && (
+                    <div className="sm:col-span-2">
+                      <p className="text-xs text-[#9E9E9E]">Description</p>
+                      <p className="mt-1 text-[#6c757d]">{selectedSession.description}</p>
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center gap-2 text-[#6c757d]">
-                  <Clock className="w-4 h-4" />
-                  <span>{formatSessionTime(selectedSession.time)}</span>
-                </div>
-                <div className="flex items-center gap-2 text-[#6c757d] sm:col-span-2">
-                  <MapPin className="w-4 h-4" />
-                  <span>{selectedSession.venue}</span>
-                </div>
-              </div>
+              </section>
               <div className="pt-3 border-t border-[#E2E8F0] text-xs text-[#6c757d]">
                 {hasSelectedSessionAttendance
                   ? 'Your attendance has been recorded.'
@@ -1268,8 +1284,8 @@ export function EngagementDashboard({
                   ? 'This session is upcoming. Attendance will be marked by your director during/after the session.'
                   : 'This session already happened. Attendance result shown above is based on recorded attendance.'}
               </div>
-              {isWithinExcuseWindow(selectedSession.occurrence_date ?? selectedSession.date) && (
-                <div className="flex justify-end pt-1">
+              <div className="flex justify-end gap-2 pt-1">
+                {isWithinExcuseWindow(selectedSession.occurrence_date ?? selectedSession.date) && (
                   <Button
                     type="button"
                     variant="outline"
@@ -1278,8 +1294,16 @@ export function EngagementDashboard({
                   >
                     {selectedSession.current_user_excuse ? 'Update Excuse' : 'Submit Excuse'}
                   </Button>
-                </div>
-              )}
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="border-[#E0E0E0] text-[#6C757D]"
+                  onClick={() => setShowSessionDetails(false)}
+                >
+                  Close
+                </Button>
+              </div>
             </div>
           )}
         </DialogContent>

@@ -12,7 +12,7 @@ class DatabaseSeeder extends Seeder
     public function run(): void
     {
         $this->call([
-            UserSeeder::class,              // 1. users (admin, directors, scholars, trainees)
+            UserSeeder::class,              // 1. users (ssfgo, cultural_arts_head, directors, scholars, trainees)
             ApplicationSeeder::class,       // 2. recruitment applications
             TraineeSeeder::class,           // 3. trainee records (linked to users)
             EngagementSeeder::class,        // 4. engagements & rehearsals

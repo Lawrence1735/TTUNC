@@ -7,7 +7,7 @@ import { User as UserType, Application } from '../App';
 
 interface AttendanceRecord {
   date: string;
-  attendees: { [userId: string]: boolean | 'present' | 'excused' | 'absent' | { status: boolean; timestamp?: string } };
+  attendees: { [userId: string]: boolean | 'present' | 'excused' | 'absent' | 'unmarked' | { status: boolean; timestamp?: string } };
   noPractice?: boolean;
 }
 
@@ -18,13 +18,15 @@ interface TraineeDetailsDialogProps {
   applications: Application[];
   trainingAttendance: AttendanceRecord[];
   traineeInstruments: { [id: string]: string };
+  traineeVoices: { [id: string]: string };
   isMarchingBand: boolean;
+  isGleeClub: boolean;
   onDeactivateClick: () => void;
   onClose: () => void;
   closeButtonStyle?: 'default' | 'icon';
 }
 
-function Field({ label, value }: { label: string; value?: string | null }) {
+export function Field({ label, value }: { label: string; value?: string | null }) {
   return (
     <div>
       <p className="text-[#6C757D] text-[12px] font-medium">{label}</p>
@@ -33,7 +35,7 @@ function Field({ label, value }: { label: string; value?: string | null }) {
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+export function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div>
       <h4 className="text-[#7A1E1E] text-[15px] font-bold mb-3 pb-1 border-b border-[#F0E0E0]">{title}</h4>
@@ -49,15 +51,17 @@ export function TraineeDetailsDialog({
   applications,
   trainingAttendance: _trainingAttendance,
   traineeInstruments,
+  traineeVoices,
   isMarchingBand,
+  isGleeClub,
   onDeactivateClick,
   onClose,
   closeButtonStyle: _closeButtonStyle = 'default',
 }: TraineeDetailsDialogProps) {
   if (!trainee) return null;
 
-  const traineeApplication = (applications || []).find((app) => {
-    const appStudentId = app.applicant_student_id ?? app.personalInfo?.studentId;
+  const traineeApplication = ((trainee as any)?._rawTrainee?.application ?? null) || (applications || []).find((app) => {
+    const appStudentId = app.applicant_student_id ?? (app as any).applicantStudentId ?? app.personalInfo?.studentId;
     const appGroup = app.talent_group ?? app.talentGroup;
     const sameStudent = String(appStudentId || '') === String(trainee.studentId || '');
     if (!sameStudent) return false;
@@ -68,27 +72,76 @@ export function TraineeDetailsDialog({
   });
 
   const p = traineeApplication?.personalInfo ?? {};
-  const name = trainee.name ?? traineeApplication?.applicant_name ?? p.name ?? '—';
-  const studentId = trainee.studentId ?? traineeApplication?.applicant_student_id ?? p.studentId ?? '—';
-  const email = trainee.email ?? traineeApplication?.applicant_email ?? p.email ?? '—';
-  const phone = trainee.phone ?? traineeApplication?.applicant_phone ?? p.phone ?? '—';
-  const gender = trainee.gender ?? traineeApplication?.applicant_gender ?? p.gender ?? '—';
-  const birthdate = trainee.birthdate ?? trainee.dateOfBirth ?? traineeApplication?.applicant_birthdate ?? p.birthdate ?? '—';
-  const age = trainee.age ?? traineeApplication?.applicant_age ?? p.age ?? '—';
-  const address = trainee.address ?? traineeApplication?.applicant_address ?? p.address ?? '—';
-  const yearLevel = trainee.yearLevel ?? traineeApplication?.applicant_year_level ?? p.yearLevel ?? '—';
-  const course = trainee.course ?? traineeApplication?.applicant_course ?? p.course ?? '—';
-  const department = trainee.department ?? traineeApplication?.applicant_department ?? p.department ?? '—';
-  const guardian = trainee.guardianName ?? trainee.emergencyContact ?? traineeApplication?.guardian_name ?? p.guardianName ?? '—';
-  const guardianNo = trainee.guardianContact ?? trainee.emergencyPhone ?? traineeApplication?.guardian_phone ?? p.guardianContactNo ?? '—';
-  const guardianRel = trainee.emergencyContactRelationship ?? traineeApplication?.guardian_relationship ?? p.guardianRelationship ?? '—';
-  const photoPath = traineeApplication?.photo_path ?? null;
+  const name = trainee.name ?? traineeApplication?.applicant_name ?? (traineeApplication as any)?.applicantName ?? p.name ?? '—';
+  const studentId = trainee.studentId ?? traineeApplication?.applicant_student_id ?? (traineeApplication as any)?.applicantStudentId ?? p.studentId ?? '—';
+  const email = trainee.email ?? traineeApplication?.applicant_email ?? (traineeApplication as any)?.applicantEmail ?? p.email ?? '—';
+  const phone = trainee.phone ?? traineeApplication?.applicant_phone ?? (traineeApplication as any)?.applicantPhone ?? p.phone ?? '—';
+  const gender = trainee.gender ?? traineeApplication?.applicant_gender ?? (traineeApplication as any)?.applicantGender ?? p.gender ?? '—';
+  const birthdate = trainee.birthdate ?? trainee.dateOfBirth ?? traineeApplication?.applicant_birthdate ?? (traineeApplication as any)?.applicantBirthdate ?? p.birthdate ?? '—';
+  const parsedBirthdate = birthdate !== '—'
+    ? new Date(String(birthdate).includes('T') ? String(birthdate) : `${birthdate}T00:00:00`)
+    : null;
+  const today = new Date();
+  const computedAge = parsedBirthdate
+    && !Number.isNaN(parsedBirthdate.getTime())
+    && parsedBirthdate <= today
+    ? today.getFullYear() - parsedBirthdate.getFullYear()
+      - (today.getMonth() < parsedBirthdate.getMonth()
+        || (today.getMonth() === parsedBirthdate.getMonth() && today.getDate() < parsedBirthdate.getDate())
+        ? 1
+        : 0)
+    : null;
+  const age = computedAge ?? trainee.age ?? traineeApplication?.applicant_age ?? (traineeApplication as any)?.applicantAge ?? p.age ?? '—';
+  const dateJoined = (trainee as any).dateJoined
+    ?? (trainee as any).date_joined
+    ?? (trainee as any)._rawTrainee?.date_joined
+    ?? (trainee as any)._rawTrainee?.dateJoined
+    ?? '—';
+  const address = trainee.address ?? traineeApplication?.applicant_address ?? (traineeApplication as any)?.applicantAddress ?? p.address ?? '—';
+  const yearLevel = trainee.yearLevel ?? traineeApplication?.applicant_year_level ?? (traineeApplication as any)?.applicantYearLevel ?? p.yearLevel ?? '—';
+  const course = trainee.course ?? traineeApplication?.applicant_course ?? (traineeApplication as any)?.applicantCourse ?? p.course ?? '—';
+  const department = trainee.department ?? traineeApplication?.applicant_department ?? (traineeApplication as any)?.applicantDepartment ?? p.department ?? '—';
+  const guardian =
+    trainee.emergencyContactName
+    ?? trainee.guardianName
+    ?? trainee.emergencyContact
+    ?? traineeApplication?.guardian_name
+    ?? (traineeApplication as any)?.guardianName
+    ?? p.guardianName
+    ?? '—';
+  const guardianNo =
+    trainee.emergencyContactPhone
+    ?? trainee.guardianContact
+    ?? trainee.emergencyPhone
+    ?? traineeApplication?.guardian_phone
+    ?? (traineeApplication as any)?.guardianPhone
+    ?? p.guardianContactNo
+    ?? '—';
+  const guardianRel =
+    trainee.emergencyContactRelationship
+    ?? traineeApplication?.guardian_relationship
+    ?? (traineeApplication as any)?.guardianRelationship
+    ?? p.guardianRelationship
+    ?? '—';
+  const photoPath = traineeApplication?.photo_path ?? (traineeApplication as any)?.photoPath ?? null;
   const photoUrl = photoPath
     ? `${import.meta.env.VITE_API_URL ?? 'http://localhost:8000'}/storage/${photoPath}`
     : null;
   const assignedInstrument = traineeInstruments[trainee.id!] || trainee.assignedInstrument || trainee.assignedVoice || 'Not Assigned';
+  const assignedVoice = traineeVoices[trainee.id!]
+    || trainee.assignedVoice
+    || (trainee as any).voice
+    || (trainee as any)._rawTrainee?.voice
+    || 'Not Assigned';
 
   const formatBirthdate = (value: string) => {
+    if (!value || value === '—') return '—';
+    const parsed = new Date(value.includes('T') ? value : `${value}T00:00:00`);
+    if (Number.isNaN(parsed.getTime())) return value;
+    return parsed.toLocaleDateString('en-PH', { year: 'numeric', month: 'long', day: 'numeric' });
+  };
+
+  const formatJoinedDate = (value: string) => {
     if (!value || value === '—') return '—';
     const parsed = new Date(value.includes('T') ? value : `${value}T00:00:00`);
     if (Number.isNaN(parsed.getTime())) return value;
@@ -141,6 +194,7 @@ export function TraineeDetailsDialog({
                   <Field label="Gender" value={gender} />
                   <Field label="Birthdate" value={formatBirthdate(String(birthdate))} />
                   <Field label="Age" value={age && age !== '—' ? `${age} years old` : '—'} />
+                  <Field label="Date Joined" value={formatJoinedDate(String(dateJoined))} />
                   <Field label="Address" value={address} />
                 </Section>
 
@@ -164,11 +218,16 @@ export function TraineeDetailsDialog({
                   <Field label="Department / School" value={department} />
                 </Section>
 
-                <Section title="Training Assignment">
-                  {isMarchingBand && (
+                {isMarchingBand && (
+                  <Section title="Training Assignment">
                     <Field label="Assigned Instrument" value={assignedInstrument} />
-                  )}
-                </Section>
+                  </Section>
+                )}
+                {isGleeClub && (
+                  <Section title="Training Assignment">
+                    <Field label="Assigned Voice Part" value={assignedVoice} />
+                  </Section>
+                )}
               </div>
             </div>
           </div>

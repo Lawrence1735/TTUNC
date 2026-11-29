@@ -110,7 +110,9 @@ export function AuthPage({ onLogin, onBack }: AuthPageProps) {
                     <SelectValue placeholder="Select role" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="admin">Admin</SelectItem>
+                    <SelectItem value="ssfgo">SSFGO</SelectItem>
+                    <SelectItem value="cultural_arts_head">Head, Cultural and Performing Arts</SelectItem>
+
                     <SelectItem value="director">Director</SelectItem>
                     <SelectItem value="scholar">Scholar</SelectItem>
                     <SelectItem value="trainee">Trainee</SelectItem>

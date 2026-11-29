@@ -6,6 +6,7 @@ const ERROR_IMG_SRC =
 interface ImageWithFallbackProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   loading?: 'lazy' | 'eager';
   fetchpriority?: 'high' | 'low' | 'auto';
+  fetchPriority?: 'high' | 'low' | 'auto';
 }
 
 export function ImageWithFallback(props: ImageWithFallbackProps) {
@@ -15,7 +16,20 @@ export function ImageWithFallback(props: ImageWithFallbackProps) {
     setDidError(true)
   }
 
-  const { src, alt, style, className, loading = 'lazy', fetchpriority, ...rest } = props
+  const {
+    src,
+    alt,
+    style,
+    className,
+    loading = 'lazy',
+    fetchPriority,
+    fetchpriority,
+    ...rest
+  } = props
+  const resolvedFetchPriority = fetchpriority ?? fetchPriority
+  const sanitizedRest = { ...rest } as Record<string, unknown>
+  delete sanitizedRest.fetchPriority
+  delete sanitizedRest.fetchpriority
 
   return didError ? (
     <div
@@ -23,7 +37,7 @@ export function ImageWithFallback(props: ImageWithFallbackProps) {
       style={style}
     >
       <div className="flex items-center justify-center w-full h-full">
-        <img src={ERROR_IMG_SRC} alt="Error loading image" {...rest} data-original-url={src} />
+        <img src={ERROR_IMG_SRC} alt="Error loading image" {...sanitizedRest} data-original-url={src} />
       </div>
     </div>
   ) : (
@@ -33,8 +47,8 @@ export function ImageWithFallback(props: ImageWithFallbackProps) {
       className={className} 
       style={style} 
       loading={loading}
-      fetchpriority={fetchpriority}
-      {...rest} 
+      {...(resolvedFetchPriority ? { fetchpriority: resolvedFetchPriority } : {})}
+      {...sanitizedRest} 
       onError={handleError} 
     />
   )

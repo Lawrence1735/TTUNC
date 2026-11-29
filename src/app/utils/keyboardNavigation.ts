@@ -174,7 +174,6 @@ export function ensureVisible(element: HTMLElement) {
  */
 export function createRovingTabindex(container: HTMLElement, selector: string) {
   const items = Array.from(container.querySelectorAll<HTMLElement>(selector));
-  let currentIndex = 0;
 
   // Set initial tabindex
   items.forEach((item, index) => {
@@ -216,7 +215,6 @@ export function createRovingTabindex(container: HTMLElement, selector: string) {
     items[index].setAttribute('tabindex', '-1');
     items[newIndex].setAttribute('tabindex', '0');
     items[newIndex].focus();
-    currentIndex = newIndex;
   };
 
   container.addEventListener('keydown', handleKeyDown);

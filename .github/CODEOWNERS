@@ -1,0 +1,16 @@
+# Default owners for the whole repository
+* @Lawrence1735
+
+# Frontend application and build tooling
+/src/ @Lawrence1735
+/index.html @Lawrence1735
+/vite.config.ts @Lawrence1735
+/package.json @Lawrence1735
+/package-lock.json @Lawrence1735
+
+# Backend Laravel API
+/backend/ @Lawrence1735
+
+# CI and repository automation
+/.github/ @Lawrence1735
+/README.md @Lawrence1735

@@ -116,7 +116,6 @@ final class WorkflowEnforcementTest extends TestCase
                 $table->text('approval_notes')->nullable();
                 $table->string('email_delivery_type', 40)->nullable();
                 $table->string('email_delivery_status', 20)->nullable();
-                $table->text('email_delivery_error')->nullable();
                 $table->timestamp('email_sent_at')->nullable();
                 $table->timestamp('applied_at')->nullable();
                 $table->timestamps();
@@ -130,9 +129,6 @@ final class WorkflowEnforcementTest extends TestCase
             }
             if (! Schema::hasColumn('applications', 'email_delivery_status')) {
                 $table->string('email_delivery_status', 20)->nullable();
-            }
-            if (! Schema::hasColumn('applications', 'email_delivery_error')) {
-                $table->text('email_delivery_error')->nullable();
             }
             if (! Schema::hasColumn('applications', 'email_sent_at')) {
                 $table->timestamp('email_sent_at')->nullable();
@@ -1128,16 +1124,12 @@ final class WorkflowEnforcementTest extends TestCase
             'status' => 'approved',
             'email_delivery_type' => 'account_setup',
             'email_delivery_status' => 'failed',
-            'email_delivery_error' => 'Mail transport unavailable',
         ]);
         $this->assertDatabaseHas('users', [
             'email' => 'applicant1@example.com',
             'role' => 'trainee',
         ]);
 
-        $this->getJson('/api/v1/recruitment/applications')
-            ->assertOk()
-            ->assertJsonMissingPath('data.0.email_delivery_error');
     }
 
     public function test_approved_application_invitation_can_be_resent_by_its_director(): void
@@ -2014,7 +2006,7 @@ final class WorkflowEnforcementTest extends TestCase
         ]);
     }
 
-    public function test_editing_a_trainee_final_evaluation_updates_the_seven_day_deactivation(): void
+    public function test_editing_a_trainee_final_evaluation_applies_probation_and_deactivation_rules(): void
     {
         $admin = User::factory()->create(['role' => 'ssfgo']);
         $traineeUser = User::factory()->create(['role' => 'trainee', 'talent_group' => 'marching-band']);
@@ -2029,28 +2021,77 @@ final class WorkflowEnforcementTest extends TestCase
         $evaluationId = (int) $this->postJson('/api/v1/training/evaluations', [
             'trainee_id' => $trainee->id,
             'rating' => 50,
-            'recommendation' => 'probation',
+            'recommendation' => 'discontinue',
             'evaluation_date' => Carbon::today()->toDateString(),
             'evaluation_type' => 'trainee_final',
         ])->assertCreated()->json('data.id');
         $this->assertNotNull($traineeUser->fresh()->deactivation_due_at);
+        $this->assertFalse((bool) $trainee->fresh()->is_probationary);
 
         $this->patchJson("/api/v1/training/evaluations/{$evaluationId}", [
             'rating' => 90,
             'recommendation' => 'continue',
         ])->assertOk();
         $this->assertNull($traineeUser->fresh()->deactivation_due_at);
+        $this->assertFalse((bool) $trainee->fresh()->is_probationary);
+
+        $this->patchJson("/api/v1/training/evaluations/{$evaluationId}", [
+            'rating' => 80,
+            'recommendation' => 'probation',
+        ])->assertOk();
+        $this->assertNull($traineeUser->fresh()->deactivation_due_at);
+        $this->assertTrue((bool) $trainee->fresh()->is_probationary);
 
         $this->patchJson("/api/v1/training/evaluations/{$evaluationId}", [
             'rating' => 50,
-            'recommendation' => 'probation',
+            'recommendation' => 'discontinue',
         ])->assertOk();
         $this->assertNotNull($traineeUser->fresh()->deactivation_due_at);
+        $this->assertFalse((bool) $trainee->fresh()->is_probationary);
 
         $this->patchJson("/api/v1/training/evaluations/{$evaluationId}", [
             'status' => 'draft',
         ])->assertOk();
         $this->assertNull($traineeUser->fresh()->deactivation_due_at);
+        $this->assertFalse((bool) $trainee->fresh()->is_probationary);
+    }
+
+    public function test_trainee_final_recommendation_must_match_score_ranges(): void
+    {
+        $admin = User::factory()->create(['role' => 'ssfgo']);
+        $traineeUser = User::factory()->create(['role' => 'trainee', 'talent_group' => 'marching-band']);
+        $trainee = Trainee::query()->create([
+            'user_id' => $traineeUser->id,
+            'current_status' => 'active',
+            'final_evaluation_scheduled_at' => now(),
+        ]);
+        $this->preparePromotionRequirements($trainee);
+
+        Sanctum::actingAs($admin);
+
+        $this->postJson('/api/v1/training/evaluations', [
+            'trainee_id' => $trainee->id,
+            'rating' => 90,
+            'recommendation' => 'waitlisted',
+            'evaluation_date' => Carbon::today()->toDateString(),
+            'evaluation_type' => 'trainee_final',
+        ])->assertUnprocessable()->assertJsonValidationErrors('recommendation');
+
+        $this->postJson('/api/v1/training/evaluations', [
+            'trainee_id' => $trainee->id,
+            'rating' => 65,
+            'recommendation' => 'waitlisted',
+            'evaluation_date' => Carbon::today()->toDateString(),
+            'evaluation_type' => 'trainee_final',
+        ])->assertCreated()->assertJsonPath('data.recommendation', 'waitlisted');
+
+        $this->postJson('/api/v1/training/evaluations', [
+            'trainee_id' => $trainee->id,
+            'rating' => 65,
+            'recommendation' => 'discontinue',
+            'evaluation_date' => Carbon::today()->toDateString(),
+            'evaluation_type' => 'trainee_final',
+        ])->assertUnprocessable()->assertJsonValidationErrors('recommendation');
     }
 
     public function test_trainee_final_evaluation_can_only_be_submitted_on_its_scheduled_date(): void

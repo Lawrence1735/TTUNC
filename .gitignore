@@ -1,1 +1,12 @@
 node_modules
+dist
+/coverage/
+
+# Local env overrides
+/.env
+/.env.*
+!/.env.example
+
+# Laravel generated runtime artifacts inside backend
+backend/storage/logs/*.log
+backend/storage/framework/views/*.php

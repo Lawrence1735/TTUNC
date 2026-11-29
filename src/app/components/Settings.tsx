@@ -449,10 +449,12 @@ export function Settings({
           }
           userName={user.name}
           userRoleLabel={
-            isAdminLikeRole(user.role)
-              ? getAdminLikeRoleLabel(user.role)
-              : user.role === "scholar"
-                ? "Scholar"
+            user.talentGroup
+              ? getTalentGroupName(user.talentGroup)
+              : isAdminLikeRole(user.role)
+                ? getAdminLikeRoleLabel(user.role)
+                : user.role === "scholar"
+                  ? "Scholar"
                 : user.role === "trainee" || isTrainingActiveStatus(user.trainingStatus)
                   ? "Trainee"
                   : "Student"

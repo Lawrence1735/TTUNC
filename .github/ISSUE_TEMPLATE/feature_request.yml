@@ -1,0 +1,42 @@
+name: Feature Request
+description: Propose a product or technical improvement
+title: "feature: "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What problem are you trying to solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the desired behavior or implementation direction.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: What alternatives were evaluated?
+
+  - type: textarea
+    id: impact
+    attributes:
+      label: Expected Impact
+      description: User impact, engineering impact, and risks.
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Readiness Checklist
+      options:
+        - label: Scope is clear and specific
+        - label: No sensitive data is included
+        - label: Dependencies and rollout concerns were considered

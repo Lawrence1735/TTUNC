@@ -771,7 +771,6 @@ export function AdminDashboard({
   }, {} as Record<string, UserType[]>);
 
   const directorCardClass = 'bg-white border-[1.6px] border-[#E0E0E0] shadow-md rounded-lg';
-  const directorInteractiveCardClass = 'bg-white border-[1.6px] border-[#E0E0E0] shadow-md rounded-lg cursor-pointer hover:shadow-lg hover:border-[#7A1E1E] transition-all focus:outline-none focus:ring-2 focus:ring-[#7A1E1E]';
 
   return (
     <div className="min-h-screen bg-[#F8F9FA]">
@@ -779,6 +778,7 @@ export function AdminDashboard({
       <SkipToContent />
 
       {/* ── Header ────────────────────────────────────────────────────────────── */}
+      <div className="sticky top-0 z-50">
       <DashboardTopBar
         subtitle={`${roleDisplayName} Dashboard`}
         userName={user.display_name ?? user.name}
@@ -845,6 +845,7 @@ export function AdminDashboard({
           </div>
         </div>
       </nav>
+      </div>
 
       {/* ── Main Content ──────────────────────────────────────────────────────── */}
       <main id="main-content" className="container mx-auto px-4 sm:px-8 lg:px-16 py-8">

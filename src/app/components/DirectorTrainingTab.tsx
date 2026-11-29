@@ -568,7 +568,7 @@ export function DirectorTrainingTab({
             {deactivatedTrainees.length > 0 && (
               <Card className="border border-[#e0e0e0] shadow-sm">
                 <CardHeader className="pb-3">
-                  <CardTitle className="text-[16px] text-[#880808]">Deactivated Trainees</CardTitle>
+                  <CardTitle className="text-[16px] text-[#7A1E1E]">Deactivated Trainees</CardTitle>
                   <CardDescription>Inactive and dropped trainee accounts cannot sign in. Reactivate them to restore access.</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-2">
@@ -816,7 +816,7 @@ export function DirectorTrainingTab({
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-3">
-                      <CardTitle className="text-[#880808]">Training Attendance</CardTitle>
+                      <CardTitle>Training Attendance</CardTitle>
                       <div className="inline-flex rounded-md bg-[#f1f3f5] p-0.5 text-xs font-medium">
                         <button
                           type="button"

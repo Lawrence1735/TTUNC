@@ -17,9 +17,32 @@ export interface ApiNotification {
   created_at: string;
 }
 
+export interface NotificationPageMeta {
+  current_page: number;
+  per_page: number;
+  total: number;
+  last_page: number;
+  unread_count: number;
+}
+
+export interface NotificationPage {
+  data: ApiNotification[];
+  meta: NotificationPageMeta | null;
+}
+
+type NotificationsResponse =
+  | { data: ApiNotification[]; meta?: NotificationPageMeta }
+  | ApiNotification[];
+
+const normalizeNotifications = (payload: NotificationsResponse): NotificationPage => {
+  if (Array.isArray(payload)) return { data: payload, meta: null };
+  if (Array.isArray(payload.data)) return { data: payload.data, meta: payload.meta ?? null };
+  throw new Error('Unexpected notifications response format.');
+};
+
 const notificationService = {
-  getNotifications: () =>
-    api.get<{ data: ApiNotification[] }>('notifications').then(r => r.data.data),
+  getNotifications: (page = 1) =>
+    api.get<NotificationsResponse>('notifications', { params: { page } }).then(r => normalizeNotifications(r.data)),
 
   markRead: (id: number) =>
     api.post(`notifications/${id}/read`),

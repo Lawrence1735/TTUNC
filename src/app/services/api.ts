@@ -8,6 +8,16 @@ import axios, { AxiosError, type AxiosInstance } from 'axios';
 
 let inMemoryToken: string | null = null;
 const TOKEN_STORAGE_KEY = 'ttunc_auth_token';
+const authStateChangeHandlers = new Set<() => void>();
+
+const notifyAuthStateChange = () => {
+  authStateChangeHandlers.forEach((handler) => handler());
+};
+
+export const registerAuthStateChangeHandler = (handler: () => void) => {
+  authStateChangeHandlers.add(handler);
+  return () => authStateChangeHandlers.delete(handler);
+};
 
 const readStoredToken = (): string | null => {
   if (typeof window === 'undefined') return null;
@@ -27,11 +37,12 @@ const writeStoredToken = (token: string | null) => {
 inMemoryToken = readStoredToken();
 
 // ── Config ────────────────────────────────────────────────────────────────────
-const BASE_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
+const rawApiUrl = (import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
+const API_BASE = /\/api\/v1$/i.test(rawApiUrl) ? rawApiUrl : `${rawApiUrl}/api/v1`;
 
 // ── Axios instance ─────────────────────────────────────────────────────────────
 export const api: AxiosInstance = axios.create({
-  baseURL: `${BASE_URL}/api/v1`,
+  baseURL: API_BASE,
   headers: {
     'Content-Type': 'application/json',
     Accept: 'application/json',
@@ -59,7 +70,7 @@ api.interceptors.response.use(
       // Keep login failures local to the login form. Only clear stale auth state
       // for protected endpoint 401 responses.
       if (!isAuthLoginRequest) {
-        inMemoryToken = null;
+        clearToken();
       }
     }
     return Promise.reject(error);
@@ -68,11 +79,15 @@ api.interceptors.response.use(
 
 // ── Token helpers ─────────────────────────────────────────────────────────────
 export const setToken = (token: string) => {
+  const changed = inMemoryToken !== token;
   inMemoryToken = token;
   writeStoredToken(token);
+  if (changed) notifyAuthStateChange();
 };
 export const clearToken = () => {
+  const changed = inMemoryToken !== null;
   inMemoryToken = null;
   writeStoredToken(null);
+  if (changed) notifyAuthStateChange();
 };
 export const getToken = () => inMemoryToken ?? readStoredToken();

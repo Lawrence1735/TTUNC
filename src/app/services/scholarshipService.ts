@@ -4,6 +4,11 @@
  */
 
 import { api } from './api';
+import { createAuthenticatedCache } from './authenticatedCache';
+
+const SCHOLARSHIP_CACHE_TTL_MS = 20000;
+const scholarshipCache = createAuthenticatedCache(SCHOLARSHIP_CACHE_TTL_MS);
+const cachedRead = scholarshipCache.read;
 
 export interface Benefit {
   id: string;
@@ -28,30 +33,18 @@ export interface ScholarshipRenewal {
   created_at: string;
 }
 
-export interface SubmitRenewalPayload {
-  semester: string;
-  year: number;
-  gpa: number;
-  documents?: string[];
-}
-
-export interface ReviewRenewalPayload {
-  status: 'approved' | 'rejected';
-  review_notes?: string | null;
-}
-
 const scholarshipService = {
   getBenefits: () =>
-    api.get<{ data: Benefit[] }>('scholarship/benefits').then(r => r.data.data),
+    cachedRead('scholarship/benefits', () => api.get<{ data: Benefit[] }>('scholarship/benefits').then(r => r.data.data)),
 
   getRenewals: (params?: { user_id?: number }) =>
-    api.get<{ data: ScholarshipRenewal[] }>('scholarship/renewals', { params }).then(r => r.data.data),
+    cachedRead(
+      `scholarship/renewals?user_id=${params?.user_id ?? 'all'}`,
+      () => api.get<{ data: ScholarshipRenewal[] }>('scholarship/renewals', { params }).then(r => r.data.data)
+    ),
 
-  submitRenewal: (payload: SubmitRenewalPayload) =>
-    api.post<{ data: ScholarshipRenewal }>('scholarship/renewals', payload).then(r => r.data.data),
-
-  reviewRenewal: (id: number | string, payload: ReviewRenewalPayload) =>
-    api.patch<{ data: ScholarshipRenewal }>(`scholarship/renewals/${id}/review`, payload).then(r => r.data.data),
+  downloadRenewalDocument: (renewalId: number | string, documentIndex: number) =>
+    api.get<Blob>(`scholarship/renewals/${renewalId}/documents/${documentIndex}`, { responseType: 'blob' }).then(r => r.data),
 };
 
 export default scholarshipService;

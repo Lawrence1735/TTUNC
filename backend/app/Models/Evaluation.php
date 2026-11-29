@@ -29,6 +29,10 @@ class Evaluation extends Model
         'recommend_for_renewal',
         'scholarship_percentage',
         'evaluation_date',
+        'evaluation_type',
+        'chapter_number',
+        'attempt_no',
+        'legacy_scale',
     ];
 
     protected $casts = [
@@ -37,6 +41,9 @@ class Evaluation extends Model
         'section_c'             => 'array',
         'recommend_for_renewal' => 'boolean',
         'evaluation_date'       => 'date',
+        'chapter_number'        => 'integer',
+        'attempt_no'            => 'integer',
+        'legacy_scale'          => 'boolean',
     ];
 
     public function trainee(): BelongsTo

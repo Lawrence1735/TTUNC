@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Models\Engagement;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
@@ -712,6 +713,47 @@ final class EngagementSchedulingTest extends TestCase
             ->assertJsonPath('data.0.status', 'present');
     }
 
+    public function test_attendance_roster_lists_only_eligible_scholars_for_the_event_group(): void
+    {
+        $band = User::factory()->create(['role' => 'scholar', 'talent_group' => 'marching-band']);
+        $lateBand = User::factory()->create(['role' => 'scholar', 'talent_group' => 'marching-band']);
+        $glee = User::factory()->create(['role' => 'scholar', 'talent_group' => 'glee-club']);
+        foreach ([[$band, now()->subDays(30)], [$lateBand, now()->addDays(5)], [$glee, now()->subDays(30)]] as [$scholar, $promotedAt]) {
+            DB::table('trainees')->insert([
+                'user_id' => $scholar->id,
+                'date_joined' => now()->subDays(60)->toDateString(),
+                'became_scholar_at' => $promotedAt->toDateTimeString(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+        $bandDirector = User::factory()->create(['role' => 'director', 'talent_group' => 'marching-band']);
+        $gleeDirector = User::factory()->create(['role' => 'director', 'talent_group' => 'glee-club']);
+        $eventId = DB::table('engagements')->insertGetId([
+            'event_name' => 'Band rehearsal',
+            'date' => now()->toDateString(),
+            'time' => '09:00',
+            'venue' => 'Band Room',
+            'talent_groups' => json_encode(['marching-band']),
+            'type' => 'rehearsal',
+            'status' => 'scheduled',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $query = ['engagement_id' => $eventId, 'session_date' => now()->toDateString()];
+
+        Sanctum::actingAs($gleeDirector);
+        $this->getJson('/api/v1/engagements/attendance/roster?'.http_build_query($query))->assertForbidden();
+
+        Sanctum::actingAs($bandDirector);
+        $response = $this->getJson('/api/v1/engagements/attendance/roster?'.http_build_query($query))
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.user_id', $band->id)
+            ->assertJsonPath('data.0.is_active', true);
+        $this->assertEquals('active', $response->json('data.0.member_status'));
+    }
+
     public function test_recurring_rehearsals_are_group_visible_and_conflicts_are_rejected(): void
     {
         $admin = User::factory()->create(['role' => 'cultural_arts_head']);
@@ -843,6 +885,72 @@ final class EngagementSchedulingTest extends TestCase
 
         $this->assertStringContainsString('already booked', (string) $rows[$first]['availability_conflict']);
         $this->assertNull($rows[$clear]['availability_conflict']);
+    }
+
+    public function test_scholar_sees_only_accepted_engagements_for_their_own_talent_group(): void
+    {
+        $scholar = User::factory()->create(['role' => 'scholar', 'talent_group' => 'marching-band']);
+        DB::table('trainees')->insert([
+            'user_id' => $scholar->id,
+            'date_joined' => now()->subDays(30)->toDateString(),
+            'became_scholar_at' => now()->subDays(30)->toDateTimeString(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $admin = User::factory()->create(['role' => 'cultural_arts_head']);
+
+        Sanctum::actingAs($admin);
+        $pendingId = $this->postJson('/api/v1/engagements', [
+            'event_name' => 'Pending band gig',
+            'date' => now()->addDays(20)->toDateString(),
+            'time' => '09:00',
+            'venue' => 'Main Hall',
+            'type' => 'performance',
+            'talent_groups' => ['marching-band'],
+        ])->assertCreated()->json('data.id');
+
+        $acceptedId = $this->postJson('/api/v1/engagements', [
+            'event_name' => 'Accepted band gig',
+            'date' => now()->addDays(21)->toDateString(),
+            'time' => '09:00',
+            'venue' => 'Main Hall',
+            'type' => 'performance',
+            'talent_groups' => ['marching-band'],
+            'status' => 'scheduled',
+        ])->assertCreated()->json('data.id');
+
+        $otherGroupId = $this->postJson('/api/v1/engagements', [
+            'event_name' => 'Glee only gig',
+            'date' => now()->addDays(22)->toDateString(),
+            'time' => '09:00',
+            'venue' => 'Main Hall',
+            'type' => 'performance',
+            'talent_groups' => ['glee-club'],
+            'status' => 'scheduled',
+        ])->assertCreated()->json('data.id');
+
+        $unscopedId = DB::table('engagements')->insertGetId([
+            'event_name' => 'Legacy ungrouped gig',
+            'date' => now()->addDays(23)->toDateString(),
+            'time' => '09:00',
+            'venue' => 'Main Hall',
+            'type' => 'performance',
+            'status' => 'scheduled',
+            'talent_groups' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        Engagement::query()->whereKey($pendingId)->update(['status' => 'pending_director_approval']);
+        Engagement::query()->whereKey($acceptedId)->update(['status' => 'scheduled']);
+
+        Sanctum::actingAs($scholar);
+        $ids = collect($this->getJson('/api/v1/engagements')->assertOk()->json('data'))->pluck('id')->all();
+
+        $this->assertContains($acceptedId, $ids);
+        $this->assertNotContains($pendingId, $ids);
+        $this->assertNotContains($otherGroupId, $ids);
+        $this->assertNotContains($unscopedId, $ids);
     }
 
     public function test_director_approval_keeps_every_talent_group_on_a_multi_group_engagement(): void

@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 import { CheckCircle, Download, Home } from './ui/icons';
 import { Button } from './ui/button';
-import uncLogo from 'figma:asset/eef587e99e62123e5e21920dbfa354179bbf6b55.png';
 
 interface SuccessConfirmationProps {
   applicantName: string;
@@ -68,19 +67,27 @@ For inquiries, contact: talenttrack@unc.edu.ph
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-green-50 to-white flex flex-col">
-      {/* Header */}
-      <header className="bg-white border-b border-gray-200 shadow-sm">
-        <div className="container mx-auto px-4 py-4 flex items-center space-x-4">
-          <img src={uncLogo} alt="UNC Logo" className="w-12 h-12 object-contain" />
-          <div>
-            <h1 className="text-[#7A1E1E] font-bold">TalentTrackUNC</h1>
-            <p className="text-sm text-gray-600">Scholarship Application Portal</p>
+      {/* Global Navigation Bar */}
+      <nav className="fixed top-0 left-0 right-0 h-20 bg-white border-b border-[#E2E8F0] z-50" role="navigation" aria-label="Success page navigation">
+        <div className="max-w-[1440px] mx-auto h-full px-4 md:px-[70px] flex items-center justify-between">
+          <div className="text-xl md:text-2xl">
+            <span className="font-bold text-[#1E293B]">Talent</span>
+            <span className="text-[#1E293B]">Track</span>
+            <span className="font-bold text-[#7A1E1E]">UNC</span>
           </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-sm font-medium text-[#7A1E1E] border border-[#7A1E1E] rounded px-3 py-1.5 hover:text-[#1E293B] hover:border-[#1E293B] transition-colors"
+          >
+            Back to Home
+          </button>
         </div>
-      </header>
+      </nav>
 
       {/* Success Content */}
-      <div className="flex-1 container mx-auto px-4 py-12 max-w-2xl flex items-center justify-center">
+      <div className="flex-1 container mx-auto px-4 pt-28 pb-12 max-w-2xl flex items-center justify-center">
         <div className="text-center space-y-8">
           {/* Success Icon */}
           <div className="flex justify-center">
@@ -112,17 +119,11 @@ For inquiries, contact: talenttrack@unc.edu.ph
               </div>
 
               {/* Talent Group */}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <p className="text-sm font-semibold text-gray-600 mb-1">Talent Group Applied For</p>
-                  <p className="text-lg font-semibold text-[#7A1E1E]">
-                    {getTalentGroupLabel(talentGroup)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-gray-600 mb-1">Application Reference ID</p>
-                  <p className="text-lg font-bold text-blue-600">{applicationId}</p>
-                </div>
+              <div>
+                <p className="text-sm font-semibold text-gray-600 mb-1">Talent Group Applied For</p>
+                <p className="text-lg font-semibold text-[#7A1E1E]">
+                  {getTalentGroupLabel(talentGroup)}
+                </p>
               </div>
 
               {/* Divider */}

@@ -10,6 +10,7 @@ import { ScholarshipContractDocument } from './ScholarshipContractDocument';
 import { SCHEDULABLE_STATUSES } from './ScholarRenewalActions';
 import { formatTermLabel } from '../services/SemesterService';
 import { formatSlotLabel, toLocalDateTimeParts } from '../utils/evaluationSlots';
+import { buildRenewalCriteria } from '../utils/renewalCriteria';
 import { DEFAULT_TALENT_KEY, SECTION_A_CRITERIA, SECTION_B_CRITERIA, SECTION_C_CRITERIA, normalizeTalentKey } from '../constants/evaluationCriteria';
 
 export type RenewalAttendance = {
@@ -67,8 +68,17 @@ export const ELIGIBILITY_GROUP_LABELS: Record<string, string> = {
 const PRE_EVALUATION_STATUSES = ['grades_requested', 'not_eligible', 'ready_for_evaluation', 'evaluation_scheduled'];
 const normalizeGwaText = (value: string) => value.replace(/\boverall\s+(gpa|gwa)\b/gi, 'term GWA');
 
+const RESULT_BADGE: Record<'eligible' | 'conditional' | 'not_eligible' | 'pending', { label: string; className: string }> = {
+  eligible: { label: 'Eligible', className: 'bg-green-700' },
+  conditional: { label: 'Conditional', className: 'bg-amber-600' },
+  not_eligible: { label: 'Not eligible', className: 'bg-red-700' },
+  pending: { label: 'Pending', className: 'bg-amber-600' },
+};
+
+const passLabel = (passed: boolean | null): string => (passed === null ? 'Pending' : passed ? 'Passed' : 'Below Requirement');
+
 interface ScholarshipDetailDrawerProps {
-  role: 'director' | 'ssfgo' | 'cultural_arts_head';
+  role: 'director' | 'ssfgo' | 'cultural_arts_head' | 'scholar';
   target: DrawerTarget | null;
   batchLabel: string;
   tab: DrawerTab;
@@ -114,8 +124,11 @@ export function ScholarshipDetailDrawer({
   const contractCompleted = contract?.status === 'completed';
   const isEvaluated = Boolean(row.renewalEvaluation) || (contract != null && !PRE_EVALUATION_STATUSES.includes(contract.status));
   const isScheduled = contract?.status === 'evaluation_scheduled';
+  const isOverdueScheduled = isScheduled && Boolean(contract?.is_overdue);
   const scheduleBlocked = row.renewalStatus === 'pending' || row.renewalStatus === 'not_eligible';
-  const canSchedule = !contract || SCHEDULABLE_STATUSES.includes(contract.status);
+  const canSchedule = !contract
+    || SCHEDULABLE_STATUSES.includes(contract.status)
+    || (contract.status === 'grades_requested' && contract.has_grades !== false);
   const showScheduleFooter = tab === 'evaluation' && isDirector && !promotion && !isEvaluated;
   const renewalStatus = row.renewalStatus ?? 'not_eligible';
   const canAdminSignByRenewalStatus = renewalStatus === 'eligible' || renewalStatus === 'conditional';
@@ -158,7 +171,6 @@ export function ScholarshipDetailDrawer({
   const promotionCriteria = promotion?.evaluation
     ? buildEvaluationCriteria(promotion.evaluation, String(promotion.user?.talentGroup?.slug ?? promotion.user?.talent_group?.slug ?? ''))
     : [];
-  const renewalCriteria = row.renewalEvaluation ? buildEvaluationCriteria(row.renewalEvaluation, row.talentGroup ?? '') : [];
 
   const renderEvaluationSummary = (evaluation: any, criteria: ReturnType<typeof buildEvaluationCriteria>, heading: string, emptyMessage: string, emptyActions?: ReactNode) => (
     <section className="space-y-3">
@@ -300,14 +312,17 @@ export function ScholarshipDetailDrawer({
   };
 
   const attendance = row.attendance;
+  const gradeStatus = row.gradeEligibility?.status;
+  const gradePassed = gradeStatus === 'eligible' ? true : gradeStatus === 'not_eligible' ? false : null;
+  const renewalCriteria = buildRenewalCriteria(row.renewalEvaluation, row.talentGroup);
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-black/40" onClick={onClose}>
+    <div className="fixed inset-0 z-[60] flex justify-end bg-black/40" onClick={onClose}>
       <aside
         role="dialog"
         aria-modal="true"
         aria-label={`Details for ${row.name}`}
-        className="flex h-full w-full max-w-xl flex-col bg-white shadow-xl"
+        className="flex h-full w-full max-w-2xl flex-col bg-white shadow-xl"
         onClick={(event) => event.stopPropagation()}
       >
         <header className="flex items-start justify-between gap-3 border-b border-[#e0e0e0] p-4">
@@ -349,61 +364,134 @@ export function ScholarshipDetailDrawer({
           )}
           {tab === 'evaluation' && !promotion && (
             <>
-              <section className="space-y-2">
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <h4 className="text-sm font-semibold text-[#1A1A1A]">Eligibility</h4>
+                  <Badge className={(RESULT_BADGE[row.renewalStatus ?? 'pending'] ?? RESULT_BADGE.pending).className}>
+                    {(RESULT_BADGE[row.renewalStatus ?? 'pending'] ?? RESULT_BADGE.pending).label}
+                  </Badge>
+                </div>
+              </section>
+
+              <section className="space-y-3">
                 <h4 className="text-sm font-semibold text-[#1A1A1A]">GWA and subject grades</h4>
                 <div className="rounded-md border border-[#e0e0e0] p-3 text-sm">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="font-medium">
-                      {row.gradeEligibility ? GRADE_STATUS_LABELS[row.gradeEligibility.status] ?? row.gradeEligibility.status : 'No grades yet'}
-                    </p>
-                    <p className="text-xs text-[#6c757d]">GWA <span className="text-base font-semibold text-[#1A1A1A]">{row.gpa == null ? '—' : Number(row.gpa).toFixed(2)}</span></p>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <Badge className={gradePassed === null ? 'bg-amber-600' : gradePassed ? 'bg-green-700' : 'bg-red-700'}>{passLabel(gradePassed)}</Badge>
+                      {row.gradeEligibility?.reason && <p className="mt-2 text-xs text-[#6c757d]">{normalizeGwaText(row.gradeEligibility.reason)}</p>}
+                    </div>
+                    <div className="text-right">
+                      <p className="text-xs text-[#6c757d]">GWA</p>
+                      <p className="font-semibold">{row.gpa == null ? '—' : Number(row.gpa).toFixed(2)}</p>
+                    </div>
                   </div>
-                  {row.gradeEligibility?.reason && <p className="mt-1 text-xs text-[#6c757d]">{normalizeGwaText(row.gradeEligibility.reason)}</p>}
                   {row.grades && Object.keys(row.grades).length > 0 ? (
-                    <ul className="mt-3 space-y-1 border-t border-[#e0e0e0] pt-3 text-xs text-[#475569]">
-                      {Object.entries(row.grades).map(([subject, grade]) => {
-                        const failed = Number(grade) > 3.0;
-                        return (
-                          <li key={subject} className="flex justify-between gap-2">
-                            <span>{subject}</span>
-                            <span className={`font-semibold ${failed ? 'text-red-600' : 'text-[#1A1A1A]'}`}>{grade}</span>
-                          </li>
-                        );
-                      })}
+                    <ul className="mt-3 space-y-1 border-t border-[#e0e0e0] pt-2">
+                      {Object.entries(row.grades).map(([subject, grade]) => (
+                        <li key={subject} className="flex justify-between gap-2">
+                          <span>{subject}</span>
+                          <span className="font-semibold">{grade}</span>
+                        </li>
+                      ))}
                     </ul>
                   ) : (
-                    <p className="mt-3 border-t border-[#e0e0e0] pt-3 text-xs text-[#6c757d]">No subject grades recorded.</p>
+                    <p className="mt-3 border-t border-[#e0e0e0] pt-2 text-xs text-[#6c757d]">No subject grades recorded.</p>
                   )}
                 </div>
               </section>
 
-              <section className="space-y-2">
-                <h4 className="text-sm font-semibold text-[#1A1A1A]">Absent sessions{attendance?.absences ? ` (${attendance.absences.length})` : ''}</h4>
-                {!attendance || attendance.rate == null ? (
-                  <p className="text-sm text-[#6c757d]">No attendance recorded for this term.</p>
-                ) : (attendance.absences?.length ?? 0) === 0 ? (
-                  <p className="text-sm text-[#6c757d]">No absences this term.</p>
+              <section className="space-y-3">
+                <h4 className="text-sm font-semibold text-[#1A1A1A]">Event attendance</h4>
+                {attendance && attendance.rate != null ? (
+                  <div className="rounded-md border border-[#e0e0e0] p-3 text-sm">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-[#6c757d]">{attendance.attended} of {attendance.counted} sessions attended</span>
+                      <span className={`font-semibold ${attendance.met ? 'text-green-700' : 'text-red-700'}`}>{attendance.rate}%</span>
+                    </div>
+                    {(attendance.absences ?? []).length > 0 && (
+                      <ul className="mt-3 divide-y divide-[#e0e0e0] border-t border-[#e0e0e0]">
+                        {(attendance.absences ?? []).map((absence) => (
+                          <li key={`${absence.date}-${absence.title}-${absence.type}`} className="flex items-center justify-between gap-3 py-2">
+                            <div className="min-w-0">
+                              <p className="truncate font-medium">{absence.title}</p>
+                              <p className="text-xs capitalize text-[#6c757d]">{absence.type}</p>
+                            </div>
+                            <span className="shrink-0 text-xs text-[#6c757d]">{formatEvaluationDate(absence.date)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 ) : (
-                  <ul className="divide-y divide-[#e0e0e0] rounded-md border border-[#e0e0e0] text-sm">
-                    {attendance.absences?.map((absence) => (
-                      <li key={`${absence.date}-${absence.title}-${absence.type}`} className="flex items-center justify-between gap-2 p-3">
-                        <div className="min-w-0">
-                          <p className="truncate font-medium">{absence.title}</p>
-                          <p className="text-xs text-[#6c757d]">{absence.type}</p>
-                        </div>
-                        <span className="shrink-0 text-xs text-[#475569]">{formatEvaluationDate(absence.date)}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  <p className="text-sm text-[#6c757d]">No attendance recorded for this term yet.</p>
                 )}
               </section>
 
-              {renderEvaluationSummary(
-                row.renewalEvaluation,
-                renewalCriteria,
-                'Renewal evaluation summary',
-                'No renewal evaluation recorded yet.',
-              )}
+              <section className="space-y-3">
+                <h4 className="text-sm font-semibold text-[#1A1A1A]">Evaluation result</h4>
+                {row.renewalEvaluation ? (
+                  <div className="grid grid-cols-2 gap-3 rounded-md border border-[#e0e0e0] p-3 text-sm">
+                    <div>
+                      <p className="text-xs text-[#6c757d]">Rating</p>
+                      <p className="font-medium">{row.renewalEvaluation.rating ?? '—'}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#6c757d]">Adjectival rating</p>
+                      <p className="font-medium">{row.renewalEvaluation.adjectival_rating || '—'}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#6c757d]">Recommendation</p>
+                      <p className="font-medium capitalize">{String(row.renewalEvaluation.recommendation ?? '—').replace(/_/g, ' ')}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#6c757d]">Evaluation date</p>
+                      <p className="font-medium">{formatEvaluationDate(row.renewalEvaluation.evaluation_date)}</p>
+                    </div>
+                    {renewalCriteria.length > 0 && (
+                      <div className="col-span-2 space-y-2">
+                        <p className="text-xs text-[#6c757d]">Criteria and scores</p>
+                        {renewalCriteria.map((section) => (
+                          <div key={section.key} className="rounded-md border border-[#e0e0e0] p-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="font-medium">{section.title}</p>
+                              <span className="text-xs text-[#6c757d]">Average {section.average === null ? '—' : section.average.toFixed(2)} / 4</span>
+                            </div>
+                            <ul className="mt-2 space-y-1 border-t border-[#e0e0e0] pt-2 text-xs text-[#475569]">
+                              {section.rows.map((criterion) => (
+                                <li key={criterion.label} className="flex justify-between gap-2">
+                                  <span>{criterion.label}</span>
+                                  <span className="shrink-0 font-semibold text-[#1A1A1A]">{criterion.score ?? '—'} / 4</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {row.renewalEvaluation.strengths && (
+                      <div className="col-span-2">
+                        <p className="text-xs text-[#6c757d]">Strengths</p>
+                        <p className="whitespace-pre-line">{row.renewalEvaluation.strengths}</p>
+                      </div>
+                    )}
+                    {row.renewalEvaluation.improvements && (
+                      <div className="col-span-2">
+                        <p className="text-xs text-[#6c757d]">Areas for improvement</p>
+                        <p className="whitespace-pre-line">{row.renewalEvaluation.improvements}</p>
+                      </div>
+                    )}
+                    {row.renewalEvaluation.notes && (
+                      <div className="col-span-2">
+                        <p className="text-xs text-[#6c757d]">Notes</p>
+                        <p className="whitespace-pre-line">{row.renewalEvaluation.notes}</p>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-sm text-[#6c757d]">No renewal evaluation recorded yet.</p>
+                )}
+              </section>
 
             </>
           )}
@@ -541,7 +629,12 @@ export function ScholarshipDetailDrawer({
               )}
               <div className="ml-auto flex flex-wrap justify-end gap-2">
               {isScheduled && onEvaluate && (
-                <Button size="sm" disabled={scheduleBlocked} onClick={() => onEvaluate(row.userId)}>
+                <Button
+                  size="sm"
+                  disabled={scheduleBlocked || isOverdueScheduled}
+                  title={isOverdueScheduled ? 'This schedule is overdue. Please reschedule before evaluating.' : undefined}
+                  onClick={() => onEvaluate(row.userId)}
+                >
                   Evaluate
                 </Button>
               )}
@@ -563,6 +656,11 @@ export function ScholarshipDetailDrawer({
               )}
               </div>
             </div>
+            {isOverdueScheduled && (
+              <p className="text-xs text-amber-700">
+                This evaluation schedule is overdue. Reschedule first before opening the evaluation form.
+              </p>
+            )}
           </footer>
         )}
       </aside>

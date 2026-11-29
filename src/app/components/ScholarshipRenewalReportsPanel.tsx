@@ -68,7 +68,6 @@ type GradeRequest = {
 
 type EligibilityGroup = 'both_passed' | 'grade_failed' | 'performance_failed' | 'both_failed' | 'pending';
 type RenewalStatus = 'eligible' | 'conditional' | 'not_eligible' | 'pending';
-type SsfgoRenewalFilter = 'eligible' | 'conditional' | 'not_eligible';
 
 // Stored as ids and resolved against current data so the drawer never shows a stale contract.
 type DrawerSelection =
@@ -159,7 +158,6 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
   const [scholarSearch, setScholarSearch] = useState('');
   const [contracts, setContracts] = useState<ScholarshipContract[]>([]);
   const [renewalStatusFilter, setRenewalStatusFilter] = useState<RenewalStatus | 'all'>('all');
-  const [ssfgoRenewalFilter, setSsfgoRenewalFilter] = useState<SsfgoRenewalFilter | 'all'>('all');
   const [scheduleContract, setScheduleContract] = useState<ScholarshipContract | null>(null);
   const [scheduleScholarTarget, setScheduleScholarTarget] = useState<{ userId: number; semester: string; year: number } | null>(null);
   const [openPromotionBatchKey, setOpenPromotionBatchKey] = useState<string | null>(null);
@@ -367,6 +365,8 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
 
   const hasPassedRenewalEvaluation = (evaluation: any): boolean => {
     if (!evaluation) return false;
+    const recommendForRenewal = evaluation.recommend_for_renewal ?? evaluation.recommendForRenewal;
+    if (recommendForRenewal === false) return false;
     const evaluationResult = String(evaluation.evaluation_result ?? evaluation.result ?? '').toLowerCase().trim();
     if (evaluationResult === 'passed') return true;
     if (evaluationResult === 'failed' || evaluationResult === 'not_evaluated') return false;
@@ -386,6 +386,8 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
     const gradePending = gradeStatus == null || gradeStatus === 'missing' || gradeStatus === 'waiting';
     const performancePending = row.attendance?.rate == null;
     if (gradePending || performancePending) return 'pending';
+    const recommendForRenewal = row.renewalEvaluation?.recommend_for_renewal ?? row.renewalEvaluation?.recommendForRenewal;
+    if (recommendForRenewal === false) return 'not_eligible';
     const gradePassed = row.gradeEligibility?.status === 'eligible';
     const performancePassed = row.attendance?.rate != null && row.attendance.met === true;
     const evaluationPassed = hasPassedRenewalEvaluation(row.renewalEvaluation);
@@ -395,16 +397,6 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
     if (gradePassed !== performancePassed) return 'conditional';
     return 'not_eligible';
   };
-
-  const getSsfgoRenewalStatus = (row: { gradeEligibility?: { status: string }; attendance?: RenewalAttendance; renewalEvaluation?: any; renewalStatus?: RenewalStatus }): SsfgoRenewalFilter => {
-    const status = getRenewalStatus(row);
-    return status === 'pending' ? 'not_eligible' : status;
-  };
-
-  const countSsfgoRenewalStatuses = (rows: { gradeEligibility?: { status: string }; attendance?: RenewalAttendance; renewalEvaluation?: any; renewalStatus?: RenewalStatus }[]) => rows.reduce<Record<SsfgoRenewalFilter, number>>((counts, row) => {
-    counts[getSsfgoRenewalStatus(row)] += 1;
-    return counts;
-  }, { eligible: 0, conditional: 0, not_eligible: 0 });
 
   const buildScholarRows = (semester: string, year: number, roster: any[]) => roster.map((scholar) => {
     const userId = Number(scholar.user_id ?? scholar.id);
@@ -590,7 +582,7 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
     return (
       <Card className="border-[#e0e0e0] shadow-sm">
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-[#7A1E1E]">
+          <CardTitle className="flex items-center gap-2 font-bold text-black">
             <FileText className="h-5 w-5" />
             {loadingTitle}
           </CardTitle>
@@ -612,7 +604,7 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
   return (
     <Card className="border-[#e0e0e0] shadow-sm">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-[#7A1E1E]">
+        <CardTitle className="flex items-center gap-2 font-bold text-black">
           <FileText className="h-5 w-5" />
           {isAdminLikeRole(role) || role === 'director'
             ? 'Scholarship and Evaluation Management'
@@ -857,7 +849,6 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
                 <div className="divide-y divide-[#e0e0e0]">
             {termFolders.map((folder) => {
               const folderProcessed = folder.rows.filter((row) => row.contract != null).length;
-              const ssfgoCounts = countSsfgoRenewalStatuses(folder.rows);
               const folderRows = folder.rows.filter((row) => (
                 renewalStatusFilter === 'all' || getRenewalStatus(row) === renewalStatusFilter
               ));
@@ -1162,9 +1153,19 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
         onTabChange={setDrawerTab}
         onClose={() => setDrawerSelection(null)}
         onChanged={() => void loadPanelData()}
-        onScheduleContract={(contract) => setScheduleContract(contract)}
-        onScheduleScholar={(userId, semester, year) => setScheduleScholarTarget({ userId, semester, year })}
-        onEvaluate={onEvaluateScholar}
+        onScheduleContract={(contract) => {
+          setDrawerSelection(null);
+          setScheduleContract(contract);
+        }}
+        onScheduleScholar={(userId, semester, year) => {
+          setDrawerSelection(null);
+          setScheduleContract(null);
+          setScheduleScholarTarget({ userId, semester, year });
+        }}
+        onEvaluate={(userId) => {
+          setDrawerSelection(null);
+          onEvaluateScholar?.(userId);
+        }}
         onAcceptPromotion={(promotion) => void handleApprovePromotion(promotion)}
         approvingPromotion={drawerTarget?.promotion != null && approvingPromotionId === drawerTarget.promotion.id}
       />

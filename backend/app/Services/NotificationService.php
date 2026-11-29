@@ -48,7 +48,7 @@ final class NotificationService
         $query = User::query()->whereIn('role', $roles);
 
         if ($talentGroup !== null && $talentGroup !== '') {
-            $query->where('talent_group', $talentGroup);
+            $query->forTalentGroup($talentGroup);
         }
 
         if ($excludeUserId !== null) {
@@ -77,7 +77,7 @@ final class NotificationService
         $query = User::query()->whereIn('role', $roles);
 
         if (is_array($talentGroups) && count($talentGroups) > 0) {
-            $query->whereIn('talent_group', $talentGroups);
+            $query->forTalentGroups($talentGroups);
         }
 
         if ($excludeUserId !== null) {
@@ -127,5 +127,49 @@ final class NotificationService
         }
 
         UserNotification::insert($rows);
+    }
+
+    /**
+     * @param array<int,int|string> $userIds
+     */
+    public function notifyUserIdsDedupedRecent(
+        array $userIds,
+        string $title,
+        string $message,
+        string $type = 'general',
+        ?string $relatedId = null,
+        ?string $actionUrl = null,
+        int $cooldownMinutes = 10,
+    ): void {
+        $normalized = array_values(array_unique(array_filter(array_map(
+            static fn ($id) => is_numeric($id) ? (int) $id : null,
+            $userIds,
+        ))));
+
+        if (count($normalized) === 0) {
+            return;
+        }
+
+        $query = UserNotification::query()
+            ->whereIn('user_id', $normalized)
+            ->where('type', $type)
+            ->where('title', $title)
+            ->where('related_id', $relatedId)
+            ->where('created_at', '>=', now()->subMinutes(max(1, $cooldownMinutes)));
+
+        if ($actionUrl === null) {
+            $query->whereNull('action_url');
+        } else {
+            $query->where('action_url', $actionUrl);
+        }
+
+        $existingUserIds = $query->pluck('user_id')->map(fn ($id) => (int) $id)->all();
+        $targets = array_values(array_diff($normalized, $existingUserIds));
+
+        if (count($targets) === 0) {
+            return;
+        }
+
+        $this->notifyUserIds($targets, $title, $message, $type, $relatedId, $actionUrl);
     }
 }

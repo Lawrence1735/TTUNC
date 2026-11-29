@@ -17,7 +17,6 @@ import { toast } from 'sonner';
 import { 
   LogOut, 
   Users, 
-  Bell,
   CheckCircle,
   XCircle,
   Calendar,
@@ -37,28 +36,19 @@ import {
   Shirt,
   Star,
   Download,
-  Settings,
-  Lock,
-  Shield,
   Award,
 } from './ui/icons';
 import { User as UserType, Application } from '../App';
 import { getTalentGroupName } from './ui/unc-colors';
-import { DirectorHeader, getDirectorTitle } from './DirectorHeader';
+import { DirectorHeader } from './DirectorHeader';
 import { DocumentsDashboard } from './DocumentsDashboardTabs';
 import { ProductLifecycleControls } from './ProductLifecycleControls';
+import { UniformPieceList } from './UniformPieceList';
+import { CompleteReturnDialog } from './CompleteReturnDialog';
 import { EvaluationFormDialog } from './EvaluationFormDialog';
 import { ChapterEvaluationDialog } from './ChapterEvaluationDialog';
 import { DirectorEngagementRehearsalView } from './DirectorEngagementRehearsalView';
 import { TOTAL_TRAINING_CHAPTERS } from './chapterRubrics';
-import { 
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from './ui/dropdown-menu';
 // ── Accessibility components (WCAG 2.1 AA / ISO 9241 / ISO 25010) ──────────────
 import { SkipToContent } from './accessibility';
 import { ApplicationDetailsDialog } from './ApplicationDetailsDialog';
@@ -110,7 +100,10 @@ interface DirectorDashboardProps {
   initialEngagementModule?: 'engagements' | 'rehearsals';
   initialEngagementMode?: 'list' | 'calendar';
   initialEngagementDate?: string;
-  onCompleteInventoryReturn?: (itemId: string) => Promise<void> | void;
+  onCompleteInventoryReturn?: (
+    itemId: string,
+    pieces?: Array<{ id: number; condition: 'excellent' | 'good' | 'fair' | 'needs_repair' | 'damaged' }>,
+  ) => Promise<{ status?: string } | void> | { status?: string } | void;
   onCancelInventoryReturn?: (itemId: string) => Promise<void> | void;
   onUpdateProductLifecycle?: (itemId: string, payload: any) => Promise<void>;
   inventoryItems?: any[];
@@ -143,11 +136,9 @@ interface AttendanceRecord {
 }
 
 type ConfirmationAction =
-  | { kind: 'uniform-condition'; value: 'good' | 'bad' }
   | { kind: 'instrument-condition'; value: 'good' | 'bad' }
   | { kind: 'uniform-reassign' }
   | { kind: 'instrument-reassign' }
-  | { kind: 'uniform-return-complete' }
   | { kind: 'instrument-return-complete' }
   | { kind: 'uniform-return-cancel' }
   | { kind: 'instrument-return-cancel' }
@@ -336,6 +327,7 @@ export function DirectorDashboardEnhanced({
   const [showViewInstrumentDialog, setShowViewInstrumentDialog] = useState(false);
   const [showViewAccessoryDialog, setShowViewAccessoryDialog] = useState(false);
   const [selectedUniform, setSelectedUniform] = useState<any>(null);
+  const [showCompleteReturnDialog, setShowCompleteReturnDialog] = useState(false);
   const [selectedInstrument, setSelectedInstrument] = useState<any>(null);
   const [selectedAccessory, setSelectedAccessory] = useState<any>(null);
   const [accessoryQuantityDraft, setAccessoryQuantityDraft] = useState('');
@@ -645,7 +637,7 @@ export function DirectorDashboardEnhanced({
       const response = await api.get<any>('academic-records');
       setAcademicRecords(Array.isArray(response.data?.data) ? response.data.data : []);
     } catch (err: any) {
-      console.error('[DirectorDashboard] Failed to load Registrar academic records:', err?.response?.status, err?.message);
+      console.error('[DirectorDashboard] Failed to load academic records:', err?.response?.status, err?.message);
       setAcademicRecords([]);
     }
   };
@@ -1430,7 +1422,6 @@ export function DirectorDashboardEnhanced({
   const isMajorettes = directorTalentGroup === 'majorettes';
   const isGleeClub = directorTalentGroup === 'glee-club';
   const isDanceClub = directorTalentGroup === 'dance-club';
-  const directorTitle = getDirectorTitle(directorTalentGroup);
   const normalizeInventoryCondition = (value: string | null | undefined): 'good' | 'bad' => {
     const raw = String(value || '').toLowerCase().trim();
     return raw === 'excellent' || raw === 'good' ? 'good' : 'bad';
@@ -2163,6 +2154,41 @@ export function DirectorDashboardEnhanced({
       toast.error('Scholar record not found.');
       return;
     }
+
+    const linkedTrainee = trainees.find((trainee) =>
+      String(trainee?._rawTrainee?.user_id ?? trainee?.user_id ?? '') === String(userId)
+      || String(trainee?.user?.id ?? '') === String(userId)
+      || String(trainee?.id ?? '') === String(userId),
+    );
+    const rawScheduledAt = (matchedScholar as any)?.renewal_evaluation_scheduled_at
+      || matchedScholar?.renewalEvaluationScheduledAt
+      || linkedTrainee?._rawTrainee?.renewal_evaluation_scheduled_at
+      || linkedTrainee?._rawTrainee?.renewalEvaluationScheduledAt
+      || linkedTrainee?.renewal_evaluation_scheduled_at
+      || linkedTrainee?.renewalEvaluationScheduledAt;
+    if (!rawScheduledAt) {
+      toast.error('Set a renewal evaluation schedule before evaluating this scholar.');
+      return;
+    }
+    const scheduledAt = new Date(rawScheduledAt);
+    if (Number.isNaN(scheduledAt.getTime())) {
+      toast.error('Invalid renewal evaluation schedule. Please reschedule.');
+      return;
+    }
+    const now = new Date();
+    const isScheduledDay =
+      scheduledAt.getFullYear() === now.getFullYear()
+      && scheduledAt.getMonth() === now.getMonth()
+      && scheduledAt.getDate() === now.getDate();
+    if (!isScheduledDay) {
+      if (scheduledAt.getTime() < now.getTime()) {
+        toast.error('This scholar has an overdue renewal evaluation schedule. Please reschedule first.');
+      } else {
+        toast.error('Renewal evaluation can only be opened on the scheduled date.');
+      }
+      return;
+    }
+
     setSelectedTrainee(matchedScholar as any);
     setShowEvaluationDialog(true);
   };
@@ -2480,9 +2506,11 @@ export function DirectorDashboardEnhanced({
         return;
       }
 
+      const recommendForRenewalFlag = isScholarRenewal
+        ? evaluationForm.recommendForRenewal === true
+        : false;
       const renewalFailed = isScholarRenewal
-        && finalScore < 75
-        && evaluationForm.recommendForRenewal !== true;
+        && (!recommendForRenewalFlag || finalScore < 75);
       if (renewalFailed && !evaluationForm.improvements.trim()) {
         toast.error('Add the reason this scholar did not qualify before submitting the evaluation.');
         return;
@@ -2494,21 +2522,40 @@ export function DirectorDashboardEnhanced({
       }
 
       const finalRecommendation = evaluationForm.finalRecommendation as 'accepted' | 'accepted_probation' | 'waitlisted' | 'not_qualified';
+      if (!isScholarRenewal) {
+        if (finalRecommendation === 'accepted' && finalScore < 75) {
+          toast.error('Accepted as Talent Scholar requires at least 75%.');
+          return;
+        }
+        if (finalRecommendation === 'accepted_probation' && finalScore < 75) {
+          toast.error('Accepted with Probation requires at least 75%.');
+          return;
+        }
+        if (finalRecommendation === 'waitlisted' && (finalScore < 60 || finalScore >= 75)) {
+          toast.error('Waitlisted is only allowed for scores from 60% to 74%.');
+          return;
+        }
+        if (finalRecommendation === 'not_qualified' && finalScore >= 60) {
+          toast.error('Not Qualified is only allowed for scores below 60%.');
+          return;
+        }
+      }
+
       const recommendation = isScholarRenewal
-        ? (finalScore >= 75 ? 'continue' : finalScore >= 50 ? 'probation' : 'discontinue')
-        : finalScore >= 75 && (finalRecommendation === 'accepted' || finalRecommendation === 'accepted_probation')
+        ? (!recommendForRenewalFlag ? 'discontinue' : finalScore >= 75 ? 'continue' : finalScore >= 50 ? 'probation' : 'discontinue')
+        : finalRecommendation === 'accepted'
         ? 'continue'
         : finalRecommendation === 'accepted_probation'
         ? 'probation'
         : finalRecommendation === 'waitlisted'
         ? 'waitlisted'
         : 'discontinue';
-      const recommendForRenewalFlag = isScholarRenewal
-        ? evaluationForm.recommendForRenewal === true
+      const recommendForRenewalPersisted = isScholarRenewal
+        ? recommendForRenewalFlag
         : finalRecommendation !== 'not_qualified';
       const shouldPromoteTrainee = !isScholarRenewal
         && finalScore >= 75
-        && (finalRecommendation === 'accepted' || finalRecommendation === 'accepted_probation');
+        && finalRecommendation === 'accepted';
 
       // Prepare evaluation data for backend (snake_case)
       const evaluationData = {
@@ -2526,7 +2573,7 @@ export function DirectorDashboardEnhanced({
         notes: renewalFailed
           ? evaluationForm.improvements.trim()
           : `Strengths: ${evaluationForm.strengths}\nAreas for Improvement: ${evaluationForm.improvements}`,
-        recommend_for_renewal: recommendForRenewalFlag,
+        recommend_for_renewal: recommendForRenewalPersisted,
         evaluation_type: evaluationType,
         semester: isScholarRenewal ? renewalAcademicRecord?.semester : undefined,
         academic_year: isScholarRenewal && renewalAcademicRecord ? String(renewalAcademicRecord.year) : undefined,
@@ -2560,7 +2607,7 @@ export function DirectorDashboardEnhanced({
         sectionC: evaluationForm.sectionC,
         strengths: evaluationForm.strengths,
         improvements: evaluationForm.improvements,
-        recommendForRenewal: recommendForRenewalFlag,
+        recommendForRenewal: recommendForRenewalPersisted,
         finalRecommendation: isScholarRenewal ? undefined : finalRecommendation,
         ratedBy: user.name,
         ratedDate: new Date().toLocaleDateString(),
@@ -2579,17 +2626,6 @@ export function DirectorDashboardEnhanced({
       setEvaluations((prev) => [...prev, newEvaluation]);
 
       if (isScholarRenewal) {
-        const contractsResponse = await api.get<{ data: any[] }>('scholarship/contracts');
-        const scholarContract = (contractsResponse.data.data ?? [])
-          .filter((item) => String(item.user_id) === String(selectedTrainee.id))
-          .sort((a, b) => Number(b.id) - Number(a.id))[0];
-        if (scholarContract?.status === 'evaluation_scheduled') {
-          await api.patch(`scholarship/contracts/${scholarContract.id}/evaluate`, {
-            evaluation_notes: evaluationForm.improvements.trim() || null,
-          });
-        } else {
-          toast.warning('Evaluation saved. The scholarship percentage is applied once the evaluation is scheduled.');
-        }
         setRenewalRefreshKey((key) => key + 1);
       }
     
@@ -2609,7 +2645,9 @@ export function DirectorDashboardEnhanced({
       setShowTraineeDialog(false);
       setSelectedTrainee(null);
     } else if (isScholarRenewal) {
-      toast.success(`${selectedTrainee.name} renewal evaluation saved successfully.`);
+      toast.success(`${selectedTrainee.name} renewal evaluation saved. Record the result from Scholarship Evaluation and Contract once the scheduled time starts.`);
+    } else if (finalRecommendation === 'accepted_probation') {
+      toast.warning(`${selectedTrainee.name} is accepted with probation. Keep trainee active and schedule a re-evaluation.`);
     } else if (finalRecommendation === 'waitlisted') {
       toast.warning(`${selectedTrainee.name} has been waitlisted. Evaluation saved.`);
     } else {
@@ -3373,20 +3411,29 @@ export function DirectorDashboardEnhanced({
     }
   };
 
-  const handleCompleteReturn = async (item: any, kind: 'uniform' | 'instrument') => {
+  const handleCompleteReturn = async (
+    item: any,
+    kind: 'uniform' | 'instrument',
+    pieces?: Array<{ id: number; condition: 'excellent' | 'good' | 'fair' | 'needs_repair' | 'damaged' }>,
+  ) => {
     if (!onCompleteInventoryReturn || !item?.id) return;
 
     try {
       setInventoryActionItemId(String(item.id));
-      await Promise.resolve(onCompleteInventoryReturn(String(item.id)));
+      const result = await Promise.resolve(onCompleteInventoryReturn(String(item.id), pieces));
+      const remainingStatus = (result as { status?: string } | undefined)?.status;
+      if (kind === 'uniform' && (remainingStatus === 'assigned' || remainingStatus === 'return_pending')) {
+        setSelectedUniform((prev: any) => (prev ? { ...prev, status: remainingStatus } : prev));
+        toast.success('Marked pieces returned. The rest are still with the scholar.');
+        return;
+      }
       if (kind === 'uniform') {
         setSelectedUniform((prev: any) => (prev ? {
           ...prev,
-          status: 'returned',
+          status: remainingStatus ?? 'returned',
           userId: '',
           assignedTo: '',
           sanitationStatus: 'needs_cleaning',
-          lifecycleStatus: ['excellent', 'good'].includes(String(prev.condition)) ? prev.lifecycleStatus : 'damaged',
         } : prev));
       } else {
         setSelectedInstrument((prev: any) => (prev ? { ...prev, status: 'returned', userId: '', assignedTo: '' } : prev));
@@ -3424,14 +3471,7 @@ export function DirectorDashboardEnhanced({
     try {
       setIsProcessingConfirmation(true);
 
-      if (pendingConfirmation.kind === 'uniform-condition') {
-        if (selectedUniform && onUpdateInventoryItem) {
-          const backendCondition = toBackendCondition(pendingConfirmation.value);
-          setSelectedUniform((prev: any) => (prev ? { ...prev, condition: backendCondition } : prev));
-          await Promise.resolve(onUpdateInventoryItem(selectedUniform.id, { condition: backendCondition }));
-          toast.success('Uniform condition updated.');
-        }
-      } else if (pendingConfirmation.kind === 'instrument-condition') {
+      if (pendingConfirmation.kind === 'instrument-condition') {
         if (selectedInstrument && onUpdateInventoryItem) {
           const backendCondition = toBackendCondition(pendingConfirmation.value);
           setSelectedInstrument((prev: any) => (prev ? { ...prev, condition: backendCondition } : prev));
@@ -3442,10 +3482,6 @@ export function DirectorDashboardEnhanced({
         await handleAssignInventoryToScholar('uniform');
       } else if (pendingConfirmation.kind === 'instrument-reassign') {
         await handleAssignInventoryToScholar('instrument');
-      } else if (pendingConfirmation.kind === 'uniform-return-complete') {
-        if (selectedUniform) {
-          await handleCompleteReturn(selectedUniform, 'uniform');
-        }
       } else if (pendingConfirmation.kind === 'instrument-return-complete') {
         if (selectedInstrument) {
           await handleCompleteReturn(selectedInstrument, 'instrument');
@@ -3474,6 +3510,7 @@ export function DirectorDashboardEnhanced({
       {/* Skip to main content — WCAG 2.4.1 */}
       <SkipToContent />
 
+      <div className="sticky top-0 z-50">
       <DirectorHeader
         userName={user.name}
         talentGroup={directorTalentGroup}
@@ -3520,6 +3557,7 @@ export function DirectorDashboardEnhanced({
           </div>
         </div>
       </nav>
+      </div>
 
       <main id="main-content" className="w-full max-w-[1440px] mx-auto px-4 md:px-[70px] py-6">
         {/* Navigation Tabs */}
@@ -3681,6 +3719,15 @@ export function DirectorDashboardEnhanced({
             className="space-y-6"
             forceMount={visitedViews.documents ? true : undefined}
           >
+            <DocumentsDashboard 
+              user={user}
+              onLogout={onLogout}
+              onNavigateBack={() => {}}
+              contentOnly={true}
+              restrictToGroup={user.talentGroup}
+              showExcuseAttachments={true}
+            />
+
             {/* Latest Updates */}
             <section className="rounded-[12px] border-[0.8px] border-[#E0E0E0] bg-white p-5 shadow-[0px_2px_8px_0px_rgba(0,0,0,0.08)]">
               <div className="mb-4 flex items-center justify-between border-b border-[#EEF2F7] pb-3">
@@ -3728,15 +3775,6 @@ export function DirectorDashboardEnhanced({
                 </ul>
               )}
             </section>
-
-            <DocumentsDashboard 
-              user={user}
-              onLogout={onLogout}
-              onNavigateBack={() => {}}
-              contentOnly={true}
-              restrictToGroup={user.talentGroup}
-              showExcuseAttachments={true}
-            />
           </TabsContent>
         </Tabs>
       </main>
@@ -5707,10 +5745,8 @@ export function DirectorDashboardEnhanced({
       <Dialog open={showViewUniformDialog} onOpenChange={setShowViewUniformDialog}>
         <DialogContent className="flex max-h-[90vh] max-w-[96vw] flex-col overflow-hidden p-0 sm:max-w-3xl">
           <DialogHeader className="shrink-0 border-b bg-[#fcfcfd] px-6 pb-4 pt-5 sm:px-7 sm:pt-6">
-            <DialogTitle>{selectedUniform?.status === 'assigned' ? 'View Uniform Set Details' : 'Assign Uniform Set'}</DialogTitle>
-            <DialogDescription>
-              {selectedUniform?.status === 'assigned' ? 'Complete uniform set information' : 'Assign this uniform set to a scholar'}
-            </DialogDescription>
+            <DialogTitle>{selectedUniform?.uniformSet || selectedUniform?.itemName || selectedUniform?.name || 'Uniform Set'}</DialogTitle>
+            <DialogDescription className="sr-only">Uniform set details and assignment</DialogDescription>
           </DialogHeader>
           {selectedUniform && (
             <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-7">
@@ -5718,16 +5754,28 @@ export function DirectorDashboardEnhanced({
                 const uniformParts = resolveUniformParts(selectedUniform);
 
                 return (
+              <>
+              <UniformPieceList
+                product={selectedUniform}
+                onSetStatusChange={(status) => setSelectedUniform((prev: any) => (prev ? { ...prev, status } : prev))}
+                legacyContent={uniformParts.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {uniformParts.map((part, index) => (
+                      <span key={`${part.key}-${part.size}-${index}`} className="inline-flex items-center rounded-full bg-slate-100 border border-slate-200 px-2.5 py-1 text-xs text-slate-700">
+                        {toPartLabel(part.key)}: {part.size}
+                      </span>
+                    ))}
+                  </div>
+                ) : <p className="font-medium">-</p>}
+              />
+              <ProductLifecycleControls product={selectedUniform} onAction={onUpdateProductLifecycle} />
               <div className="grid gap-4 sm:grid-cols-2 sm:gap-5">
                 <div>
                   <Label className="text-xs uppercase tracking-wide text-[#6c757d]">Serial Number</Label>
                   <p className="mt-1 break-words text-base font-semibold sm:text-lg">{selectedUniform.serialNumber}</p>
                 </div>
-                <div>
-                  <Label className="text-xs uppercase tracking-wide text-[#6c757d]">Uniform Set</Label>
-                  <p className="mt-1 break-words text-base font-semibold sm:text-lg">{selectedUniform.uniformSet || selectedUniform.itemName || selectedUniform.name || '-'}</p>
-                </div>
                 <div className="col-span-full grid gap-4 border-t border-[#eef2f7] pt-4 sm:grid-cols-2">
+                  {(selectedUniform?.status === 'assigned' || selectedUniform?.status === 'borrowed' || selectedUniform?.status === 'return_pending') && (
                   <div className="min-w-0">
                     <Label className="text-xs uppercase tracking-wide text-[#6c757d]">Return Management</Label>
                     <div className="mt-2 flex min-h-10 flex-wrap items-center gap-2">
@@ -5759,7 +5807,7 @@ export function DirectorDashboardEnhanced({
                             type="button"
                             className="bg-green-700 hover:bg-green-800 text-white"
                             disabled={inventoryActionItemId === String(selectedUniform.id)}
-                            onClick={() => setPendingConfirmation({ kind: 'uniform-return-complete' })}
+                            onClick={() => setShowCompleteReturnDialog(true)}
                           >
                             Complete Return
                           </Button>
@@ -5767,39 +5815,6 @@ export function DirectorDashboardEnhanced({
                       )}
                     </div>
                   </div>
-                  <div className="min-w-0">
-                    <Label className="text-xs uppercase tracking-wide text-[#6c757d]">Condition</Label>
-                    <div className="mt-2">
-                      <Select
-                        value={toUiCondition(selectedUniform.condition)}
-                        onValueChange={(value: 'good' | 'bad') => {
-                          if (value === toUiCondition(selectedUniform.condition)) return;
-                          setPendingConfirmation({ kind: 'uniform-condition', value });
-                        }}
-                      >
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="good">Good</SelectItem>
-                          <SelectItem value="bad">Bad</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-                </div>
-                <div className="col-span-full pt-1">
-                  <Label className="text-xs uppercase tracking-wide text-[#6c757d]">Pieces Included</Label>
-                  {uniformParts.length > 0 ? (
-                    <div className="flex flex-wrap gap-2 mt-2">
-                      {uniformParts.map((part, index) => (
-                        <span key={`${part.key}-${part.size}-${index}`} className="inline-flex items-center rounded-full bg-slate-100 border border-slate-200 px-2.5 py-1 text-xs text-slate-700">
-                          {toPartLabel(part.key)}: {part.size}
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="font-medium mt-2">-</p>
                   )}
                 </div>
                 {selectedUniform.status === 'assigned' && (
@@ -5809,6 +5824,7 @@ export function DirectorDashboardEnhanced({
                   </div>
                 )}
               </div>
+              </>
                 );
               })()}
               
@@ -5830,9 +5846,7 @@ export function DirectorDashboardEnhanced({
                   </SelectContent>
                 </Select>
               </div>
-
-              <ProductLifecycleControls product={selectedUniform} onAction={onUpdateProductLifecycle} />
-
+              
             </div>
           )}
           <DialogFooter className="shrink-0 border-t bg-white px-5 py-4 sm:px-7">
@@ -5992,12 +6006,18 @@ export function DirectorDashboardEnhanced({
         </DialogContent>
       </Dialog>
 
+      <CompleteReturnDialog
+        open={showCompleteReturnDialog}
+        onOpenChange={setShowCompleteReturnDialog}
+        productId={selectedUniform ? Number(selectedUniform.id) : null}
+        productName={selectedUniform?.itemName || selectedUniform?.name || 'Uniform set'}
+        onConfirm={(pieces) => handleCompleteReturn(selectedUniform, 'uniform', pieces)}
+      />
       <Dialog open={pendingConfirmation !== null} onOpenChange={(open) => { if (!open) setPendingConfirmation(null); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Confirm Action</DialogTitle>
             <DialogDescription>
-              {pendingConfirmation?.kind === 'uniform-condition' && 'Change uniform condition? This will update the inventory record.'}
               {pendingConfirmation?.kind === 'instrument-condition' && 'Change instrument condition? This will update the inventory record.'}
               {pendingConfirmation?.kind === 'uniform-reassign' && (
                 `Reassign this uniform to ${assignableScholars.find((s) => String(s.id) === String(assignScholarId))?.name || 'the selected scholar'}?`
@@ -6005,7 +6025,6 @@ export function DirectorDashboardEnhanced({
               {pendingConfirmation?.kind === 'instrument-reassign' && (
                 `Reassign this instrument to ${assignableScholars.find((s) => String(s.id) === String(assignScholarId))?.name || 'the selected scholar'}?`
               )}
-              {pendingConfirmation?.kind === 'uniform-return-complete' && 'Mark this uniform as returned? This will clear assignment.'}
               {pendingConfirmation?.kind === 'instrument-return-complete' && 'Mark this instrument as returned? This will clear assignment.'}
               {pendingConfirmation?.kind === 'uniform-return-cancel' && 'Cancel this uniform return request and restore it to assigned status?'}
               {pendingConfirmation?.kind === 'instrument-return-cancel' && 'Cancel this instrument return request and restore it to assigned status?'}

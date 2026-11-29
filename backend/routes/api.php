@@ -19,6 +19,7 @@ use App\Http\Controllers\Api\ScholarshipController;
 use App\Http\Controllers\Api\ScholarshipGradeRequestController;
 use App\Http\Controllers\Api\ScholarshipRenewalReportController;
 use App\Http\Controllers\Api\TrainingController;
+use App\Http\Controllers\Api\UniformTemplateController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function (): void {
@@ -247,6 +248,8 @@ Route::prefix('v1')->group(function (): void {
             Route::get('/rehearsals', [EngagementController::class, 'rehearsals']);
             Route::get('/attendance', [EngagementController::class, 'indexAttendance'])
                 ->middleware('role:director,ssfgo,cultural_arts_head,scholar,trainee,student');
+            Route::get('/attendance/roster', [EngagementController::class, 'attendanceRoster'])
+                ->middleware('role:director,ssfgo,cultural_arts_head');
             Route::post('/{engagement}/attendance', [EngagementController::class, 'saveAttendance'])
                 ->middleware('role:director');
             Route::get('/{engagement}/attachments/{index}', [EngagementController::class, 'downloadAttachment'])
@@ -313,6 +316,11 @@ Route::prefix('v1')->group(function (): void {
                 ->middleware('role:director,ssfgo,cultural_arts_head');
         });
 
+        Route::get('/uniform-templates', [UniformTemplateController::class, 'index'])
+            ->middleware('role:director,ssfgo,cultural_arts_head');
+        Route::post('/uniform-templates', [UniformTemplateController::class, 'store'])
+            ->middleware('role:director');
+
         // ── Products / Inventory ──────────────────────────────────────────────
         Route::prefix('products')->group(function (): void {
             Route::get('/', [ProductController::class, 'index']);
@@ -324,6 +332,16 @@ Route::prefix('v1')->group(function (): void {
                 ->middleware('role:director,ssfgo,cultural_arts_head');
             Route::post('/{product}/lifecycle', [ProductController::class, 'updateLifecycle'])
                 ->middleware('role:director,ssfgo,cultural_arts_head');
+            Route::get('/{product}/uniform-pieces', [ProductController::class, 'uniformPieces'])
+                ->middleware('role:director,ssfgo,cultural_arts_head');
+            Route::post('/{product}/uniform-pieces/{piece}', [ProductController::class, 'updateUniformPiece'])
+                ->middleware('role:director,ssfgo,cultural_arts_head');
+            Route::post('/{product}/uniform-pieces/{piece}/move', [ProductController::class, 'moveUniformPiece'])
+                ->middleware('role:director,ssfgo,cultural_arts_head');
+            Route::post('/{product}/uniform-pieces/{piece}/request-return', [ProductController::class, 'requestPieceReturn'])
+                ->middleware('role:scholar,trainee,student,director,ssfgo,cultural_arts_head');
+            Route::post('/{product}/uniform-pieces/{piece}/cancel-return', [ProductController::class, 'cancelPieceReturn'])
+                ->middleware('role:scholar,trainee,student,director,ssfgo,cultural_arts_head');
             Route::post('/{product}/assign-accessory', [ProductController::class, 'assignAccessory'])
                 ->middleware('role:director,ssfgo,cultural_arts_head');
             Route::post('/{product}/request-return', [ProductController::class, 'requestReturn'])

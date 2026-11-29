@@ -4,10 +4,11 @@ import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Checkbox } from './ui/checkbox';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { toast } from 'sonner';
 import {
   Send, User, Phone, GraduationCap, Shield, 
-  MapPin, Lock, ArrowLeft
+  MapPin, Lock
 } from './ui/icons';
 import { SuccessConfirmation } from './SuccessConfirmation';
 import { MicroFooter } from './MicroFooter';
@@ -85,7 +86,15 @@ const TALENT_GROUPS = [
   { value: 'dance-club', label: 'Dance Club', image: danceClubImage },
 ];
 
-const RELATIONSHIP_OPTIONS = ['Parent', 'Guardian', 'Sibling', 'Relative'];
+const RELATIONSHIP_OPTIONS = [
+  'Mother',
+  'Father',
+  'Aunt',
+  'Uncle',
+  'Sibling',
+  'Grandparent',
+  'Spouse',
+];
 const DEPARTMENTS = [
   { value: 'cea', label: 'College of Engineering and Architecture (CEA)' },
   { value: 'sba', label: 'School of Business and Accountancy (SBA)' },
@@ -97,7 +106,7 @@ const DEPARTMENTS = [
 ];
 const COURSES: Record<string, string[]> = {
   cea: [
-    'Bachelor of Science in Architecture (BSA)',
+    'Bachelor of Science in Architecture (BSArch)',
     'Bachelor of Science in Civil Engineering (BSCE)',
     'Bachelor of Science in Computer Engineering (BSCpE)',
     'Bachelor of Science in Electrical Engineering (BSEE)',
@@ -137,10 +146,6 @@ const COURSES: Record<string, string[]> = {
     'Bachelor of Arts in Political Science (BAPS)',
     'Bachelor of Arts in Psychology (BAPsy)',
     'Bachelor of Science in Biology (BSBio)',
-  ],
-  snahs: [
-    'Bachelor of Science in Nursing (BSN)',
-    'Caregiving NC II',
   ],
   ccje: [
     'Bachelor of Science in Criminology (BSCrim)',
@@ -418,7 +423,7 @@ function PhoneInput({
   return (
     <div className="w-full">
       <div
-        className={`mt-1 flex h-11 overflow-hidden rounded-md border-2 bg-white focus-within:ring-1 ${
+        className={`mt-1 flex h-10 overflow-hidden rounded-md border-2 bg-white focus-within:ring-2 ${
           touched && error ? 'border-red-600 ring-red-500/30' : 'border-gray-200 focus-within:ring-[#7A1E1E]/20'
         }`}
       >
@@ -432,7 +437,7 @@ function PhoneInput({
           }}
         >
           <SelectTrigger 
-            className="h-full w-[106px] rounded-none border-0 px-3 text-sm shadow-none focus:ring-0"
+            className="!h-full w-[115px] shrink-0 !rounded-none !border-0 !border-r !border-gray-200 !bg-gray-50/70 pl-3 pr-2 text-sm font-normal !shadow-none focus:ring-0 focus-visible:ring-0 focus-visible:border-0"
             aria-label="Country code"
           >
             <SelectValue />
@@ -458,28 +463,30 @@ function PhoneInput({
             ))}
           </SelectContent>
         </Select>
-        <div className="h-full w-px bg-gray-200" aria-hidden="true" />
         <Input 
           {...props}
           value={value} 
+          placeholder={countryCode === '+63' ? '9XX XXX XXXX' : 'Phone number'}
           onChange={(e) => {
-            const digitsOnly = e.target.value.replace(/\D/g, '');
+            let digitsOnly = e.target.value.replace(/\D/g, '');
+            // Philippine mobile numbers are entered without the leading 0 once +63 is selected
+            if (countryCode === '+63') digitsOnly = digitsOnly.replace(/^0+/, '').slice(0, 10);
             let formatted = digitsOnly;
-            
-            // Format Philippine numbers as XXXX-XXX-XXX (display format)
+
+            // Format Philippine numbers as XXX XXX XXXX (display format)
             if (countryCode === '+63' && digitsOnly.length > 0) {
-              if (digitsOnly.length <= 4) {
+              if (digitsOnly.length <= 3) {
                 formatted = digitsOnly;
-              } else if (digitsOnly.length <= 7) {
-                formatted = digitsOnly.slice(0, 4) + '-' + digitsOnly.slice(4);
+              } else if (digitsOnly.length <= 6) {
+                formatted = digitsOnly.slice(0, 3) + ' ' + digitsOnly.slice(3);
               } else {
-                formatted = digitsOnly.slice(0, 4) + '-' + digitsOnly.slice(4, 7) + '-' + digitsOnly.slice(7, 10);
+                formatted = digitsOnly.slice(0, 3) + ' ' + digitsOnly.slice(3, 6) + ' ' + digitsOnly.slice(6, 10);
               }
             }
-            
+
             onChange(formatted.slice(0, countryCode === '+63' ? 12 : 18));
           }}
-          className="h-full min-w-0 flex-1 rounded-none border-0 px-3 text-sm shadow-none focus-visible:ring-0 focus-visible:ring-offset-0"
+          className="!h-full min-w-0 flex-1 !rounded-none !border-0 !bg-transparent px-3 text-sm !shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:border-0"
           inputMode="numeric"
           autoComplete="tel"
           maxLength={countryCode === '+63' ? 12 : 18}
@@ -536,7 +543,7 @@ function AddressBlock({
         <h3 className="text-sm font-semibold text-[#7A1E1E] uppercase tracking-wide">{label}</h3>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
         {/* Region */}
         <div>
           <Label className="text-xs text-gray-600">
@@ -776,6 +783,8 @@ export function PublicApplicationForm({
   talentGroup,
   onSelectGroup,
 }: PublicApplicationFormProps) {
+  const sectionCardClass = 'bg-white rounded-xl shadow-sm border-2 border-gray-200 p-4 sm:p-6 md:p-8';
+
   const [departmentSearch, setDepartmentSearch] = useState('');
   const [yearLevelSearch, setYearLevelSearch] = useState('');
   const [courseSearch, setCourseSearch] = useState('');
@@ -803,35 +812,13 @@ export function PublicApplicationForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submissionSuccess, setSubmissionSuccess] = useState(false);
   const [applicationId, setApplicationId] = useState('');
-  const [currentStep, setCurrentStep] = useState(1);
   const [sameAsPermanent, setSameAsPermanent] = useState(false);
   const [mobileCC, setMobileCC] = useState('+63');
   const [guardianCC, setGuardianCC] = useState('+63');
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [formErrorSummary, setFormErrorSummary] = useState<string>('');
+  const [submitConfirmOpen, setSubmitConfirmOpen] = useState(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
-
-  const update = <K extends keyof ApplicationFormData>(field: K, value: ApplicationFormData[K]) =>
-    setFormData(prev => ({ ...prev, [field]: value }));
-
-  const setError = (field: string, msg: string) =>
-    setErrors(prev => ({ ...prev, [field]: msg }));
-  const clearError = (field: string) =>
-    setErrors(prev => { const n = { ...prev }; delete n[field]; return n; });
-
-  const handleAddressChange = useCallback((field: string, value: string) => {
-    // Convert perm_region → permRegion, resid_street → residStreet, etc.
-    const parts = field.split('_');
-    const key = (parts[0] + parts.slice(1).map(p => p.charAt(0).toUpperCase() + p.slice(1)).join('')) as keyof ApplicationFormData;
-    update(key, value as any);
-    clearError(field);
-
-    // Mirror to resid if "same as permanent" is active
-    if (sameAsPermanent && parts[0] === 'perm') {
-      const residKey = ('resid' + parts.slice(1).map(p => p.charAt(0).toUpperCase() + p.slice(1)).join('')) as keyof ApplicationFormData;
-      update(residKey, value as any);
-    }
-  }, [sameAsPermanent]);
 
   const handleSameAsPermanent = useCallback((checked: boolean) => {
     setSameAsPermanent(checked);
@@ -846,11 +833,6 @@ export function PublicApplicationForm({
       }));
     }
   }, []);
-
-  const handleBirthdate = (value: string) => {
-    update('birthdate', value);
-    update('age', calculateAge(value));
-  };
 
   const getYearLevels = () => {
     if (!formData.department) return [];
@@ -927,7 +909,11 @@ export function PublicApplicationForm({
       const age = parseInt(calculateAge(formData.birthdate), 10);
       if (isNaN(age) || age < 15) newErrors.birthdate = 'You must be at least 15 years old to apply';
     }
-    if (!formData.gender && !isMajorettes) newErrors.gender = 'Gender is required';
+    if (!formData.gender) {
+      newErrors.gender = 'Gender is required';
+    } else if (isMajorettes && formData.gender !== 'Female') {
+      newErrors.gender = 'Majorettes applicants must be female';
+    }
 
     // Address
     if (!formData.permRegion) newErrors.perm_Region = 'Region is required';
@@ -944,17 +930,17 @@ export function PublicApplicationForm({
     }
     if (!formData.email) {
       newErrors.email = 'Email is required';
-    } else if (!/^[^\s@]+@unc\.edu\.ph$/i.test(formData.email)) {
-      newErrors.email = 'Must be a valid UNC email (e.g. juan@unc.edu.ph)';
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(formData.email)) {
+      newErrors.email = 'Please enter a valid email address';
     }
     if (formData.studentId && !/^\d{2}-\d{5}$/.test(formData.studentId)) {
       newErrors.studentId = 'Student ID must follow YY-XXXXX format (e.g. 23-12345)';
     }
-    if (!formData.department) newErrors.department = 'Department / School is required';
-    if (!formData.yearLevel) newErrors.yearLevel = 'Year level is required';
-    if (!formData.course) newErrors.course = 'Course / Strand is required';
     if (formData.yearLevel && !getYearLevels().includes(formData.yearLevel)) {
       newErrors.yearLevel = 'Only 1st and 2nd Year are eligible. Senior High School (Grade 11/12) is for Marching Band only.';
+    }
+    if (formData.course && formData.department && !(COURSES[formData.department] || []).includes(formData.course)) {
+      newErrors.course = 'Selected course does not belong to the chosen department. Please select again.';
     }
     if (formData.socialMedia && !/^https?:\/\/(www\.)?[\w\-]+(\.[\w\-]+)+([\/?#][^\s]*)?$/.test(formData.socialMedia)) {
       newErrors.socialMedia = 'Must be a valid URL (e.g. https://facebook.com/yourprofile)';
@@ -1008,6 +994,11 @@ export function PublicApplicationForm({
       return;
     }
 
+    setSubmitConfirmOpen(true);
+  };
+
+  const performSubmit = async () => {
+    setSubmitConfirmOpen(false);
     setIsSubmitting(true);
     try {
       const response = await onSubmit(formData) as any;
@@ -1050,30 +1041,17 @@ export function PublicApplicationForm({
       </nav>
 
       {/* Form Container */}
-      <main className="container mx-auto px-4 pt-28 pb-8 max-w-3xl flex-1">
-        {/* Form Header with Back Button */}
-        <div className="flex items-start justify-between mb-8">
-          <div className="flex-1">
-            <h1 className="text-3xl font-bold text-gray-900 mb-2">
-              Application Form <span className="text-[#7A1E1E]">{getTalentGroupLabel()}</span>
-            </h1>
-            <p className="text-gray-600">Please fill out all required fields marked with <span className="text-red-500">*</span></p>
-          </div>
-          <Button
-            type="button"
-            onClick={onBack}
-            variant="ghost"
-            className="ml-4 h-10 px-3"
-            title="Go back"
-            aria-label="Back to previous page"
-          >
-            <ArrowLeft className="w-5 h-5 text-[#7A1E1E]" aria-hidden="true" />
-          </Button>
+      <main className="container mx-auto px-4 pt-28 pb-8 max-w-4xl flex-1">
+        <div className="mb-8">
+          <h1 className="text-3xl font-bold text-gray-900 mb-2">
+            Application Form <span className="text-[#7A1E1E]">{getTalentGroupLabel()}</span>
+          </h1>
+          <p className="text-gray-600">Please fill out all required fields marked with <span className="text-red-500">*</span></p>
         </div>
 
         <form
           onSubmit={handleSubmit}
-          className="space-y-6 [&_[data-slot=input]]:h-11 [&_[data-slot=select-trigger]]:h-11"
+          className="space-y-6 [&_label]:block [&_label]:min-h-5 [&_label]:leading-5 [&_[data-slot=input]]:!h-10 [&_[data-slot=select-trigger]]:!h-10"
           noValidate
         >
           {formErrorSummary && (
@@ -1086,18 +1064,18 @@ export function PublicApplicationForm({
             </div>
           )}
           {/* SECTION 1: Personal Information */}
-          <section className="bg-white rounded-xl shadow-sm border-2 border-gray-200 p-8" aria-labelledby="personal-heading">
+          <section className={sectionCardClass} aria-labelledby="personal-heading">
             <div className="flex items-center gap-2 mb-6">
               <User className="w-5 h-5 text-[#7A1E1E]" aria-hidden="true" />
               <h2 id="personal-heading" className="text-lg font-semibold text-[#7A1E1E]">Personal Information</h2>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-6 items-start">
-              <div className="sm:col-span-4">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+              <div className="md:col-span-4">
                 <Label className="text-xs text-gray-600">
                   2x2 Photo <span className="text-red-500">*</span>
                 </Label>
-                <div className="mt-2 flex flex-col items-start gap-2">
+                <div className="mt-2 flex flex-col items-center md:items-start gap-2">
                   <div
                     onClick={() => photoInputRef.current?.click()}
                     className="w-36 h-36 rounded-lg border-2 border-dashed border-gray-300 bg-white flex flex-col items-center justify-center cursor-pointer hover:border-[#7A1E1E] hover:bg-[#FEF2F2] transition-colors overflow-hidden flex-shrink-0"
@@ -1115,7 +1093,7 @@ export function PublicApplicationForm({
                     <button
                       type="button"
                       onClick={() => photoInputRef.current?.click()}
-                      className="text-xs font-medium text-white bg-[#7A1E1E] hover:bg-[#5C1616] rounded px-3 py-1.5 transition-colors w-full"
+                      className="text-xs font-medium text-white bg-[#7A1E1E] hover:bg-[#5C1616] rounded px-3 h-9 transition-colors w-36"
                     >
                       {photoPreview ? 'Change Photo' : 'Upload Photo'}
                     </button>
@@ -1128,7 +1106,7 @@ export function PublicApplicationForm({
                         Remove
                       </button>
                     )}
-                    <p className="text-[11px] text-gray-400 leading-snug text-left">JPG, PNG or WEBP<br />Max 5MB · Formal attire</p>
+                    <p className="text-[11px] text-gray-400 leading-snug text-center">JPG, PNG or WEBP<br />Max 5MB · Formal attire<br />White Background</p>
                   </div>
                 </div>
                 <input
@@ -1151,10 +1129,10 @@ export function PublicApplicationForm({
                 )}
               </div>
 
-              <div className="sm:col-span-8 space-y-3">
+              <div className="md:col-span-8 space-y-3">
                 <div className="grid grid-cols-1 gap-2">
                   <div>
-                    <Label className="text-[11px] text-gray-600">
+                    <Label className="text-xs text-gray-600">
                       First Name <span className="text-red-500">*</span>
                       <span className="sr-only">(required)</span>
                     </Label>
@@ -1177,7 +1155,7 @@ export function PublicApplicationForm({
                   </div>
 
                   <div>
-                    <Label className="text-[11px] text-gray-600">Middle Name</Label>
+                    <Label className="text-xs text-gray-600">Middle Name</Label>
                     <Input
                       id="middleName"
                       className="mt-1 h-10 text-sm border-2 border-gray-200"
@@ -1189,7 +1167,7 @@ export function PublicApplicationForm({
                   </div>
 
                   <div>
-                    <Label className="text-[11px] text-gray-600">
+                    <Label className="text-xs text-gray-600">
                       Last Name <span className="text-red-500">*</span>
                       <span className="sr-only">(required)</span>
                     </Label>
@@ -1253,40 +1231,41 @@ export function PublicApplicationForm({
                     />
                   </div>
 
-                  {!isMajorettes && (
-                    <div>
-                      <Label className="text-xs text-gray-600">
-                        Gender <span className="text-red-500">*</span>
-                        <span className="sr-only">(required)</span>
-                      </Label>
-                      <Select value={formData.gender} onValueChange={(v) => setFormData({...formData, gender: v})}>
-                        <SelectTrigger
-                          id="gender"
-                          className={`mt-1 h-10 text-sm ${
-                            touched.gender && errors.gender ? 'border-2 border-red-600 ring-1 ring-red-500/30' : 'border-2 border-gray-200'
-                          }`}
-                          aria-required="true"
-                          onBlur={() => handleBlur('gender')}
-                        >
-                          <SelectValue placeholder="Select" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="Male">Male</SelectItem>
-                          <SelectItem value="Female">Female</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      {touched.gender && errors.gender && (
-                        <p className="text-red-500 text-xs mt-1" role="alert">{errors.gender}</p>
-                      )}
-                    </div>
-                  )}
+                  <div>
+                    <Label className="text-xs text-gray-600">
+                      Gender <span className="text-red-500">*</span>
+                      <span className="sr-only">(required)</span>
+                    </Label>
+                    <Select value={formData.gender} onValueChange={(v) => setFormData({...formData, gender: v})}>
+                      <SelectTrigger
+                        id="gender"
+                        className={`mt-1 h-10 text-sm ${
+                          touched.gender && errors.gender ? 'border-2 border-red-600 ring-1 ring-red-500/30' : 'border-2 border-gray-200'
+                        }`}
+                        aria-required="true"
+                        onBlur={() => handleBlur('gender')}
+                      >
+                        <SelectValue placeholder="Select" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="Male">Male</SelectItem>
+                        <SelectItem value="Female">Female</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {isMajorettes && (
+                      <p className="text-xs text-gray-500 mt-1">Majorettes applicants must be female.</p>
+                    )}
+                    {touched.gender && errors.gender && (
+                      <p className="text-red-500 text-xs mt-1" role="alert">{errors.gender}</p>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
           </section>
 
           {/* SECTION 2: Address */}
-          <section className="bg-white rounded-xl shadow-sm border-2 border-gray-200 p-8" aria-labelledby="address-heading">
+          <section className={sectionCardClass} aria-labelledby="address-heading">
             <h2 id="address-heading" className="text-lg font-semibold text-[#7A1E1E] mb-6">Address</h2>
             
             <div className="space-y-6">
@@ -1313,7 +1292,7 @@ export function PublicApplicationForm({
                   id="sameAsPermanent"
                   checked={sameAsPermanent}
                   onCheckedChange={(c) => handleSameAsPermanent(!!c)}
-                  className="w-4 h-4"
+                  className="!w-[18px] !h-[18px] rounded-[4px] shrink-0"
                 />
                 <label htmlFor="sameAsPermanent" className="text-sm text-gray-600 cursor-pointer">
                   Residing address is the same as permanent address
@@ -1343,13 +1322,13 @@ export function PublicApplicationForm({
           </section>
 
           {/* SECTION 3: Contact Information */}
-          <section className="bg-white rounded-xl shadow-sm border-2 border-gray-200 p-8" aria-labelledby="contact-heading">
+          <section className={sectionCardClass} aria-labelledby="contact-heading">
             <div className="flex items-center gap-2 mb-6">
               <Phone className="w-5 h-5 text-[#7A1E1E]" aria-hidden="true" />
               <h2 id="contact-heading" className="text-lg font-semibold text-[#7A1E1E]">Contact Information</h2>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-start">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
               <div>
                 <Label className="text-xs text-gray-600" htmlFor="mobileNo">
                   Mobile Number <span className="text-red-500">*</span>
@@ -1357,7 +1336,6 @@ export function PublicApplicationForm({
                 </Label>
                 <PhoneInput 
                   id="mobileNo"
-                  placeholder="(9XX) XXX-XXXX"
                   value={formData.mobileNo}
                   onChange={(v) => setFormData({...formData, mobileNo: v})}
                   countryCode={mobileCC}
@@ -1378,9 +1356,9 @@ export function PublicApplicationForm({
                   id="email"
                   type="email"
                   className={`mt-1 h-10 text-sm ${
-                    touched.email && errors.email ? 'border-2 border-red-600 ring-1 ring-red-500/30' : 'border-2 border-gray-200'
+                    touched.email && errors.email ? 'border-2 border-red-600 ring-1 ring-red-500/30' : 'border-gray-200'
                   }`}
-                  placeholder="juan@unc.edu.ph"
+                  placeholder="juan.delacruz@example.com"
                   value={formData.email}
                   onChange={(e) => setFormData({...formData, email: e.target.value})}
                   onBlur={() => handleBlur('email')}
@@ -1396,22 +1374,22 @@ export function PublicApplicationForm({
           </section>
 
           {/* SECTION 4: Academic Information */}
-          <section className="bg-white rounded-xl shadow-sm border-2 border-gray-200 p-8" aria-labelledby="academic-heading">
+          <section className={sectionCardClass} aria-labelledby="academic-heading">
             <div className="flex items-center gap-2 mb-6">
               <GraduationCap className="w-5 h-5 text-[#7A1E1E]" aria-hidden="true" />
               <h2 id="academic-heading" className="text-lg font-semibold text-[#7A1E1E]">Academic Information</h2>
             </div>
 
-            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-3 py-2 mb-6">
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-4 py-3 mb-3">
               Only fill this section if you are already enrolled or have your academic details available.
             </p>
-            <p className="text-xs text-[#7A1E1E] bg-[#F9EAEA] border border-[#E9CACA] rounded px-3 py-2 mb-6">
+            <p className="text-xs text-[#7A1E1E] bg-[#F9EAEA] border border-[#E9CACA] rounded-md px-4 py-3 mb-6">
               {formData.talentGroup === 'marching-band'
                 ? 'Eligibility note: Marching Band accepts 1st Year and 2nd Year college students, and Senior High School (Grade 11 or Grade 12). SHS is exclusive to Marching Band.'
                 : 'Eligibility note: Only 1st Year and 2nd Year college students are allowed for this talent group.'}
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
               <div>
                 <Label className="text-xs text-gray-600">Student ID</Label>
                 <Input 
@@ -1442,7 +1420,7 @@ export function PublicApplicationForm({
 
               <div>
                 <Label className="text-xs text-gray-600">
-                  Department / School <span className="text-red-500">*</span>
+                  Department / School
                 </Label>
                 <Select value={formData.department} onValueChange={(v) => setFormData({...formData, department: v, yearLevel: '', course: ''})}>
                   <SelectTrigger
@@ -1451,7 +1429,6 @@ export function PublicApplicationForm({
                       touched.department && errors.department ? 'border-2 border-red-600 ring-1 ring-red-500/30' : 'border-2 border-gray-200'
                     }`}
                     onBlur={() => handleBlur('department')}
-                    aria-required="true"
                   >
                     <SelectValue placeholder="Select" />
                   </SelectTrigger>
@@ -1480,14 +1457,13 @@ export function PublicApplicationForm({
 
               <div>
                 <Label className="text-xs text-gray-600">
-                  Year Level <span className="text-red-500">*</span>
+                  Year Level
                 </Label>
                 <Select value={formData.yearLevel} disabled={!formData.department} onValueChange={(v) => setFormData({...formData, yearLevel: v})}>
                   <SelectTrigger
                     id="yearLevel"
                     className={`mt-1 h-10 text-sm ${touched.yearLevel && errors.yearLevel ? 'border-2 border-red-600 ring-1 ring-red-500/30' : 'border-2 border-gray-200'}`}
                     onBlur={() => handleBlur('yearLevel')}
-                    aria-required="true"
                   >
                     <SelectValue placeholder={formData.department ? 'Select' : 'Select department first'} />
                   </SelectTrigger>
@@ -1516,7 +1492,7 @@ export function PublicApplicationForm({
 
               <div>
                 <Label className="text-xs text-gray-600">
-                  Course / Strand <span className="text-red-500">*</span>
+                  Course / Strand
                 </Label>
                 <Select value={formData.course} disabled={!formData.department} onValueChange={(v) => setFormData({...formData, course: v})}>
                   <SelectTrigger
@@ -1525,7 +1501,6 @@ export function PublicApplicationForm({
                       touched.course && errors.course ? 'border-2 border-red-600 ring-1 ring-red-500/30' : 'border-2 border-gray-200'
                     }`}
                     onBlur={() => handleBlur('course')}
-                    aria-required="true"
                   >
                     <SelectValue placeholder={formData.department ? 'Select' : 'Select department first'} />
                   </SelectTrigger>
@@ -1555,13 +1530,13 @@ export function PublicApplicationForm({
           </section>
 
           {/* SECTION 5: Emergency Contact */}
-          <section className="bg-white rounded-xl shadow-sm border-2 border-gray-200 p-8" aria-labelledby="emergency-heading">
+          <section className={sectionCardClass} aria-labelledby="emergency-heading">
             <div className="flex items-center gap-2 mb-6">
               <Shield className="w-5 h-5 text-[#7A1E1E]" aria-hidden="true" />
               <h2 id="emergency-heading" className="text-lg font-semibold text-[#7A1E1E]">Emergency Contact</h2>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
               <div>
                 <Label className="text-xs text-gray-600">
                   Guardian Last Name <span className="text-red-500">*</span>
@@ -1621,7 +1596,7 @@ export function PublicApplicationForm({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
               <div>
                 <Label className="text-xs text-gray-600">
                   Relationship <span className="text-red-500">*</span>
@@ -1682,7 +1657,7 @@ export function PublicApplicationForm({
           </section>
 
           {/* SECTION 6: Privacy & Consent */}
-          <section className="bg-white rounded-xl shadow-sm border-2 border-gray-200 p-8" aria-labelledby="consent-heading">
+          <section className={sectionCardClass} aria-labelledby="consent-heading">
             <div className="flex items-center gap-2 mb-6">
               <Lock className="w-5 h-5 text-[#7A1E1E]" aria-hidden="true" />
               <h2 id="consent-heading" className="text-lg font-semibold text-[#7A1E1E]">Privacy & Consent</h2>
@@ -1694,7 +1669,7 @@ export function PublicApplicationForm({
                   id="dataPrivacyConsent"
                   checked={formData.dataPrivacyConsent}
                   onCheckedChange={(c) => setFormData({...formData, dataPrivacyConsent: !!c})}
-                  className="w-4 h-4 mt-1"
+                  className="!w-[18px] !h-[18px] rounded-[4px] mt-0.5 shrink-0"
                   aria-required="true"
                 />
                 <label htmlFor="dataPrivacyConsent" className="text-sm text-gray-700">
@@ -1710,7 +1685,7 @@ export function PublicApplicationForm({
                   id="confirmedAccuracy"
                   checked={formData.confirmedAccuracy}
                   onCheckedChange={(c) => setFormData({...formData, confirmedAccuracy: !!c})}
-                  className="w-4 h-4 mt-1"
+                  className="!w-[18px] !h-[18px] rounded-[4px] mt-0.5 shrink-0"
                   aria-required="true"
                 />
                 <label htmlFor="confirmedAccuracy" className="text-sm text-gray-700">
@@ -1744,6 +1719,23 @@ export function PublicApplicationForm({
               )}
             </Button>
           </div>
+
+          <Dialog open={submitConfirmOpen} onOpenChange={(next) => { if (!next && !isSubmitting) setSubmitConfirmOpen(false); }}>
+            <DialogContent className="max-w-sm z-[60]">
+              <DialogHeader>
+                <DialogTitle className="text-[#7A1E1E]">Submit your application?</DialogTitle>
+                <DialogDescription>
+                  Please make sure all of your information is correct before submitting.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setSubmitConfirmOpen(false)}>Go Back</Button>
+                <Button type="button" onClick={performSubmit} className="bg-[#7A1E1E] hover:bg-[#6a1818] text-white">
+                  Yes, Submit
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
         </form>
       </main>
 

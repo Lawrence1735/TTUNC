@@ -11,7 +11,7 @@ class UserSeeder extends Seeder
     public function run(): void
     {
         // Admin
-        User::create(['name'=>'Admin User','email'=>'admin@unc.edu.ph','password'=>Hash::make('password'),'role'=>'admin']);
+        User::create(['name'=>'Admin User','email'=>'admin@unc.edu.ph','password'=>Hash::make('password'),'role'=>'ssfgo']);
 
         // Directors (1 per group)
         $directors = [
