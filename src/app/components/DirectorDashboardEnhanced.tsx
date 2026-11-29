@@ -308,6 +308,12 @@ export function DirectorDashboardEnhanced({
   const [showSummaryReportDialog, setShowSummaryReportDialog] = useState(false);
   const [newAttendanceDate, setNewAttendanceDate] = useState('');
   const [deletingAttendanceDate, setDeletingAttendanceDate] = useState<string | null>(null);
+  // Evaluators have no home group, so attendance actions must name one.
+  const [attendanceGroup, setAttendanceGroup] = useState<string>(
+    () => user.talentGroup || user.talent_groups?.[0] || '',
+  );
+  const isEvaluatorAttendance = user.role === 'evaluator';
+  const attendanceGroupParam = isEvaluatorAttendance ? attendanceGroup : undefined;
   const [selectedDatesToAdd, setSelectedDatesToAdd] = useState<string[]>([]);
   const [selectedTrainingAttendanceDate, setSelectedTrainingAttendanceDate] = useState(getLocalDateKey());
   const [dateGenerationForm, setDateGenerationForm] = useState({
@@ -1041,6 +1047,9 @@ export function DirectorDashboardEnhanced({
     noPractice = false,
     directTraineeId?: number,
   ) => {
+    if (isEvaluatorAttendance && !attendanceGroup) {
+      throw new Error('Select a talent group before recording attendance.');
+    }
     const records = Object.entries(attendees)
       .map(([traineeKey, status]) => {
         const backendTraineeId = directTraineeId ?? resolveAttendanceTraineeId(traineeKey);
@@ -1056,6 +1065,7 @@ export function DirectorDashboardEnhanced({
       await trainingClient.saveAttendanceSession({
         session_date: sessionDate,
         no_practice: noPractice,
+        talent_group: attendanceGroupParam,
       });
       return;
     }
@@ -1063,6 +1073,7 @@ export function DirectorDashboardEnhanced({
     await trainingClient.upsertAttendanceSession({
       session_date: sessionDate,
       no_practice: noPractice,
+      talent_group: attendanceGroupParam,
       records,
     });
 
@@ -4820,6 +4831,26 @@ export function DirectorDashboardEnhanced({
           </DialogHeader>
           <div className="flex-1 overflow-y-auto custom-scrollbar px-3 sm:px-6 pb-6">
             <div className="space-y-6">
+              {isEvaluatorAttendance && (
+                <div className="border border-[#e0e0e0] rounded-lg p-6 bg-white space-y-2">
+                  <Label className="text-[#6c757d]">Talent Group for attendance</Label>
+                  <Select value={attendanceGroup} onValueChange={setAttendanceGroup}>
+                    <SelectTrigger className="mt-1">
+                      <SelectValue placeholder="Select a talent group" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(user.talent_groups ?? []).map((group) => (
+                        <SelectItem key={group} value={group}>
+                          {group}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-sm text-[#6c757d]">
+                    Attendance dates, saves, and removals apply only to the selected talent group.
+                  </p>
+                </div>
+              )}
               {/* Auto-generate dates section - Only show when no dates exist */}
               {trainingAttendance.length === 0 && (
               <div className="border border-[#e0e0e0] rounded-lg p-6 space-y-4 bg-white">
@@ -4877,7 +4908,7 @@ export function DirectorDashboardEnhanced({
                 <Button 
                   onClick={handleGenerateAttendanceDates}
                   className="w-full bg-[#7A1E1E] hover:bg-[#6A1919]"
-                  disabled={!dateGenerationForm.startDate || !dateGenerationForm.endDate || dateGenerationForm.trainingDays.length === 0}
+                  disabled={!dateGenerationForm.startDate || !dateGenerationForm.endDate || dateGenerationForm.trainingDays.length === 0 || (isEvaluatorAttendance && !attendanceGroup)}
                 >
                   <Calendar className="w-4 h-4 mr-2" />
                   Generate Dates
@@ -5002,7 +5033,7 @@ export function DirectorDashboardEnhanced({
                           }
 
                           const clearAllAttendance = async () => {
-                            await trainingClient.clearAttendance();
+                            await trainingClient.clearAttendance(attendanceGroupParam);
                             await loadTrainingAttendanceFromBackend();
                             toast.success('All training dates cleared');
                           };
@@ -5012,6 +5043,7 @@ export function DirectorDashboardEnhanced({
                           });
                         }}
                         className="text-red-600 hover:text-red-700 hover:bg-red-50 border-red-200"
+                        disabled={isEvaluatorAttendance && !attendanceGroup}
                       >
                         <XCircle className="w-4 h-4 mr-2" />
                         Clear All
@@ -5035,13 +5067,13 @@ export function DirectorDashboardEnhanced({
                             <Button
                               variant="ghost"
                               size="sm"
-                              disabled={deletingAttendanceDate === record.date}
+                              disabled={deletingAttendanceDate === record.date || (isEvaluatorAttendance && !attendanceGroup)}
                               aria-label={`Remove attendance date ${formatTrainingDate(record.date, { month: 'long', day: 'numeric', year: 'numeric' })}`}
                               onClick={() => {
                                 const deleteAttendanceDate = async () => {
                                   setDeletingAttendanceDate(record.date);
                                   try {
-                                    const result = await trainingClient.deleteAttendanceSession(record.date);
+                                    const result = await trainingClient.deleteAttendanceSession(record.date, attendanceGroupParam);
                                     if (
                                       typeof result?.deleted !== 'number'
                                       || result.deleted < 0

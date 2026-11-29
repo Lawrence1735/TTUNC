@@ -195,7 +195,7 @@ export interface User {
   /** "Name, Suffix" when a suffix is set, otherwise the name. */
   display_name?: string;
   email: string;
-  role: "student" | "trainee" | "scholar" | "ssfgo" | "cultural_arts_head" | "director";
+  role: "student" | "trainee" | "scholar" | "ssfgo" | "cultural_arts_head" | "director" | "evaluator";
   isActive?: boolean;
   memberStatus?: "active" | "inactive" | "dropped" | "graduated";
   traineeId?: string;
