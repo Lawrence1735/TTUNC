@@ -48,7 +48,7 @@
     "tailwindcss": "4.1.12",
     "typescript": "^6.0.3",
     "vite": "6.4.5",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   },
   "peerDependencies": {
     "react": "18.3.1",
