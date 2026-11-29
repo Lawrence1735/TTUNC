@@ -10,3 +10,4 @@ dist
 # Laravel generated runtime artifacts inside backend
 backend/storage/logs/*.log
 backend/storage/framework/views/*.php
+.env.local
