@@ -3367,6 +3367,31 @@ final class WorkflowEnforcementTest extends TestCase
         $this->assertSame($bandTrainee->id, (int) DB::table('attendance_records')->value('trainee_id'));
     }
 
+    public function test_evaluator_attendance_session_list_filters_by_talent_group_and_directors_stay_scoped(): void
+    {
+        $this->seedTalentGroups(['marching-band', 'glee-club']);
+        $bandTrainee = $this->createTraineeInGroup('marching-band');
+        $gleeTrainee = $this->createTraineeInGroup('glee-club');
+        $this->seedAttendanceForDate($bandTrainee->id, 'marching-band', '2026-01-10');
+        $this->seedAttendanceForDate($gleeTrainee->id, 'glee-club', '2026-01-11');
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'evaluator', 'talent_group' => null]));
+        $this->getJson('/api/v1/training/attendance/sessions')
+            ->assertOk()
+            ->assertJsonCount(2, 'data');
+        $this->getJson('/api/v1/training/attendance/sessions?talent_group=glee-club')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.session_date', '2026-01-11');
+        $this->getJson('/api/v1/training/attendance/sessions?talent_group=not-a-group')->assertStatus(422);
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'director', 'talent_group' => 'marching-band']));
+        $this->getJson('/api/v1/training/attendance/sessions?talent_group=glee-club')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.session_date', '2026-01-10');
+    }
+
     private function seedTalentGroups(array $slugs): void
     {
         foreach ($slugs as $slug) {

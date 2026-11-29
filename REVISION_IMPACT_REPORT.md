@@ -560,7 +560,7 @@ Evaluator attendance scoping (Batch 5, `TrainingController`: `attendanceWriteGro
 - A director keeps defaulting to its own `talent_group`. SSFGO and Cultural Arts heads keep `'*'`.
 - `DELETE /attendance/session/{date}` and `DELETE /attendance` by an evaluator need a valid `talent_group` (422 if missing). The delete and clear then touch only that group's records and session.
 - `talent_groups` still returns every row (there is no active flag). `recordPositionChange` still excludes evaluators.
-- Frontend: the "Manage Training Dates" dialog in `DirectorDashboardEnhanced.tsx` shows a talent group picker to evaluators, defaulting to their first group. Every attendance save, batch upsert, clear, and per-date removal sends the selected group. Those actions stay disabled until a group is chosen. Directors send no group and are unchanged. The date list is not group-filtered (`getAttendanceSessions` has no group scope), so an evaluator sees dates from every group. Removing a date that belongs to another group deletes nothing, and the dialog shows an error and refreshes.
+- Frontend: the "Manage Training Dates" dialog in `DirectorDashboardEnhanced.tsx` shows a talent group picker to evaluators, defaulting to their first group. Every attendance save, batch upsert, clear, and per-date removal sends the selected group. Those actions stay disabled until a group is chosen. Directors send no group and are unchanged. The date list is filtered by the selected group. `GET /training/attendance/sessions` accepts an optional `talent_group` for evaluators, and the dialog reloads when the picker changes. Directors ignore the parameter. An evaluator with no group sees an empty list. An evaluator who sends no `talent_group` still gets every group's dates. Removing a date that belongs to another group deletes nothing, and the dialog shows an error and refreshes.
 
 Remaining known issues in this read: creating a draft evaluation still notifies. `WorkflowTransitionService::promoteTraineeToScholar` and `activateTraineeAsScholar` set trainee status with `forceFill` and skip the normalization used by `updateTrainee`.
 
@@ -636,7 +636,7 @@ No inbound webhooks, payment gateways, or external identity providers were found
 - **Assigned accessory uniqueness (fixed).** `assignAccessory` copied `item_no` with `replicate()`, which broke the unique index for store-created accessories. A feature test confirmed it, and the fix assigns a new `item_no` and clears `property_tag` on the copy, inside the same transaction (see 3.8).
 - **Duplicate `$fillable` entry.** `Product.php` lists `property_tag` twice (lines 32 and 33).
 - **Renewal status re-derived in the frontend.** `ScholarshipRenewalReportsPanel.tsx` (`getRenewalStatus`, lines 357 to 398) and `ScholarContractDetailDrawer.tsx` (lines 66 to 74) recompute renewal status from the backend grade and attendance flags. The thresholds match today, but the rule is duplicated. Move the status into the backend response.
-- **Test coverage.** The test folder has 15 feature test files covering scholarship contracts, product lifecycle, engagements, notifications, training progress, and account setup. The unit suite has only the example test. The last run passed 281 tests with 1599 assertions.
+- **Test coverage.** The test folder has 15 feature test files covering scholarship contracts, product lifecycle, engagements, notifications, training progress, and account setup. The unit suite has only the example test. The last run passed 282 tests with 1608 assertions.
 - **Stale comments.** `WorkflowTransitionService` has comments describing the trainee staying a trainee until an admin accepts. That may not match current behavior. Verify before editing.
 - **Duplicate docblocks.** `ScholarshipRenewalEligibility::schedulingBlockReason` has two stacked docblocks. The first describes the pending-scholar rule and is misplaced.
 - **Duplicated grade logic.** Grade checks are repeated across `assess`, `schedulingBlockReason`, and `evaluationBlockReason`. A single helper would reduce drift.
@@ -682,7 +682,7 @@ No inbound webhooks, payment gateways, or external identity providers were found
 
 **Open decisions and checks:**
 - Whether to write the MySQL ENUM cleanup migration for `evaluator`, `admin`, and `applicant` (see section 6). This is a schema decision and has not been made.
-- Evaluator cross-group director access is implemented across Batches 4 and 5 (see section 6). The evaluator attendance group picker is built. Open follow-up: the attendance date list is not filtered by group for evaluators (see 4.12).
+- Evaluator cross-group director access is implemented across Batches 4 and 5 (see section 6). The evaluator attendance group picker is built, and the date list is filtered by the selected group (see 4.12).
 - Deployment checklist: verify on the staging and production hosts (crontabs live outside this repo) that this line runs: `* * * * * cd /path-to-project && php artisan schedule:run >> /dev/null 2>&1`.
 - Run `php artisan users:backfill-talent-groups` once per environment before relying on director group lists for legacy users.
 
@@ -690,7 +690,7 @@ No inbound webhooks, payment gateways, or external identity providers were found
 
 # Appendix A: Revision-Cycle Impact Report
 
-Update (Batch 5): the current backend suite is 281 tests (1599 assertions), and evaluator cross-group director access is implemented (see sections 4.1, 4.12, and 6). The rest of this appendix describes the earlier branch and was not updated item by item. The content below is the previous report for branch `cleanup/unused-code`. It covers the revisions committed from the User Management and Position Turnover work through the grading-copy and requirements cleanup. Its section numbers (1 to 3 and below) belong to this appendix. Its test and commit claims were not re-run for this report.
+Update (attendance filter): the current backend suite is 282 tests (1608 assertions). Update (Batch 5): the backend suite was 281 tests (1599 assertions), and evaluator cross-group director access is implemented (see sections 4.1, 4.12, and 6). The rest of this appendix describes the earlier branch and was not updated item by item. The content below is the previous report for branch `cleanup/unused-code`. It covers the revisions committed from the User Management and Position Turnover work through the grading-copy and requirements cleanup. Its section numbers (1 to 3 and below) belong to this appendix. Its test and commit claims were not re-run for this report.
 
 Prepared for the capstone panel defense. Covers the revisions committed on branch `cleanup/unused-code`, from the User Management and Position Turnover work through the grading-copy and requirements cleanup.
 

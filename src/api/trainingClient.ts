@@ -206,10 +206,15 @@ export class TrainingClient {
     }
   }
 
-  async getAttendanceSessions(): Promise<AttendanceSessionApi[]> {
+  async getAttendanceSessions(talentGroup?: string): Promise<AttendanceSessionApi[]> {
     try {
-      return await cachedRead('training/attendance/sessions', async () => {
-        const response = await apiClient.get('training/attendance/sessions');
+      const cacheKey = talentGroup
+        ? `training/attendance/sessions?talent_group=${encodeURIComponent(talentGroup)}`
+        : 'training/attendance/sessions';
+      return await cachedRead(cacheKey, async () => {
+        const response = talentGroup
+          ? await apiClient.get('training/attendance/sessions', { params: { talent_group: talentGroup } })
+          : await apiClient.get('training/attendance/sessions');
         const data = response.data?.data || response.data || [];
         return Array.isArray(data) ? data : [];
       });

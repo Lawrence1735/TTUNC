@@ -548,6 +548,10 @@ final class TrainingController extends Controller
         $group = in_array($actor->role, [...Roles::DIRECTOR_LEVEL, 'student', 'trainee', 'scholar'], true)
             ? ($actor->isDirectorOrEvaluator() ? $this->directorTalentGroup($actor) : trim((string) $actor->talent_group))
             : null;
+        // An evaluator has no home group, so an optional talent_group narrows the list to one group.
+        if ($actor->isEvaluator() && trim((string) $request->input('talent_group')) !== '') {
+            $group = $this->evaluatorAttendanceGroup($request);
+        }
 
         if ($group !== null) {
             if ($actor->isDirectorOrEvaluator()) {

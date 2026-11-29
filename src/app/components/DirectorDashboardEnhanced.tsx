@@ -1012,7 +1012,11 @@ export function DirectorDashboardEnhanced({
 
   const loadTrainingAttendanceFromBackend = async (): Promise<AttendanceRecord[] | null> => {
     try {
-      const sessions = await trainingClient.getAttendanceSessions();
+      if (isEvaluatorAttendance && !attendanceGroup) {
+        setTrainingAttendance([]);
+        return [];
+      }
+      const sessions = await trainingClient.getAttendanceSessions(attendanceGroupParam);
       const mapped = sessions.flatMap((session) => {
         const rawDate = session.sessionDate || session.session_date || session.date || '';
         const dateKey = String(rawDate).slice(0, 10);
@@ -1040,6 +1044,14 @@ export function DirectorDashboardEnhanced({
       return null;
     }
   };
+
+  // Re-scope the evaluator's date list whenever the picker changes group.
+  useEffect(() => {
+    if (isEvaluatorAttendance) {
+      void loadTrainingAttendanceFromBackend();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attendanceGroup]);
 
   const syncAttendanceSessionToBackend = async (
     sessionDate: string,
