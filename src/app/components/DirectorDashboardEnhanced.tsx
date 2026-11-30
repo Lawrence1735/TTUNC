@@ -64,7 +64,7 @@ import trainingClient from '../../api/trainingClient';
 import { applicationClient, ApplicationResponse } from '../../api/applicationClient';
 import engagementService from '../services/engagementService';
 import announcementService from '../services/announcementService';
-import { api } from '../services/api';
+import { api, API_BASE_URL } from '../services/api';
 import { getScholarMemberStatus } from '../utils/status';
 import {
   DEFAULT_TALENT_KEY,
@@ -241,8 +241,7 @@ export function DirectorDashboardEnhanced({
   onAssignAccessory,
   onRefreshInventoryItems
 }: DirectorDashboardProps) {
-  const rawApiUrl = (import.meta.env.VITE_API_URL ?? 'http://localhost:8000').replace(/\/+$/, '');
-  const backendOrigin = rawApiUrl.replace(/\/api\/v1$/i, '');
+  const backendOrigin = API_BASE_URL;
   const toAbsoluteBackendUrl = (value?: string | null): string | undefined => {
     const raw = String(value || '').trim();
     if (!raw) return undefined;

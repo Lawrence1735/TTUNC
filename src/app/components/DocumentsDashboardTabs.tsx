@@ -23,7 +23,7 @@ import { getTalentGroupColor, getTalentGroupName } from './ui/unc-colors';
 import engagementService from '../services/engagementService';
 import documentService from '../services/documentService';
 import academicRecordService, { type AcademicRecord } from '../services/academicRecordService';
-import { api } from '../services/api';
+import { api, API_BASE_URL } from '../services/api';
 import { ScholarshipContractDocument } from './ScholarshipContractDocument';
 import type { ScholarshipContract } from './ScholarshipContractsPanel';
 import { DashboardQuickStatCard } from './ui/DashboardQuickStatCard';
@@ -396,14 +396,13 @@ export function DocumentsDashboard({ user, contentOnly, restrictToGroup, showExc
     if (doc.documentId) return null;
     if (!doc.fileUrl) return null;
 
-    const backendBase = import.meta.env.VITE_BACKEND_URL || 'http://127.0.0.1:8000';
     const raw = String(doc.fileUrl).trim();
     if (!raw) return null;
     if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
 
     const normalizedPath = raw.replace(/^\/+/, '');
     const storagePath = normalizedPath.startsWith('storage/') ? normalizedPath : `storage/${normalizedPath}`;
-    return `${backendBase}/${storagePath}`;
+    return `${API_BASE_URL}/${storagePath}`;
   };
 
   const getPreviewKind = (doc: Document): 'image' | 'pdf' | 'none' => {

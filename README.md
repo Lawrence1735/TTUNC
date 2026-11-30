@@ -17,7 +17,7 @@ Talent tracking and scholarship workflow platform with:
 
 1. Copy the example environment file:
    `Copy-Item .env.example .env.local`
-2. Set `VITE_API_URL` and `VITE_BACKEND_URL` to the backend base URL in `.env.local`.
+2. Set `VITE_API_URL` to the backend base URL in `.env.local`.
    These `VITE_` values are public; do not put credentials or secrets in them.
 3. Install dependencies:
    `npm ci`
@@ -51,7 +51,7 @@ The command copies document, event-attachment, engagement-excuse, and legacy ren
 ## VPS production checklist
 
 - Set `APP_ENV=production`, `APP_DEBUG=false`, a generated `APP_KEY`, the public `APP_URL`, and `FRONTEND_URL` in the server-side backend environment. Configure production database and mail credentials there; do not commit them.
-- Set `VITE_API_URL` and `VITE_BACKEND_URL` to the HTTPS backend origin when building the frontend. Vite embeds these values in browser assets, so they must not contain secrets.
+- Set `VITE_API_URL` to the HTTPS backend origin when building the frontend. Vite embeds this value in browser assets, so it must not contain secrets.
 - Point the web server document root at `backend/public` only. Keep `backend/storage/app/private` outside the served tree, persistent, and included in protected backups.
 - During deployment, apply database migrations and run `php artisan private-files:secure` before users resume document downloads.
 - Use HTTPS for both frontend and backend origins and configure the backend CORS origin to the exact frontend origin.

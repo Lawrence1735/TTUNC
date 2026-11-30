@@ -24,6 +24,7 @@ import {
 } from './ui/dropdown-menu';
 // ── Accessibility components (WCAG 2.1 AA / ISO 9241 / ISO 25010) ──────────────
 import { SkipToContent } from './accessibility';
+import { API_BASE_URL } from '../services/api';
 import { isTrainingActiveStatus } from '../utils/status';
 import { getAdminLikeRoleLabel, isAdminLikeRole } from '../constants/roles';
 import {
@@ -312,9 +313,7 @@ export function MemberProfileDashboard({
     ...profileDraft,
   } as User;
 
-  const backendBaseUrl = String(import.meta.env.VITE_API_URL || 'http://localhost:8000')
-    .replace(/\/+$/, '')
-    .replace(/\/api\/v1$/i, '');
+  const backendBaseUrl = API_BASE_URL;
   const rawProfilePhoto = String(
     (profileDraft as any).photoPreview
     || (user as any).profilePhotoUrl

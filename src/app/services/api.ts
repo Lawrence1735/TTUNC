@@ -42,7 +42,9 @@ if (import.meta.env.PROD && !configuredApiUrl) {
   throw new Error('VITE_API_URL must be set when building for production.');
 }
 const rawApiUrl = (configuredApiUrl ?? 'http://127.0.0.1:8000').replace(/\/+$/, '');
-const API_BASE = /\/api\/v1$/i.test(rawApiUrl) ? rawApiUrl : `${rawApiUrl}/api/v1`;
+/** Backend origin without the /api/v1 suffix. Use for building absolute storage/photo URLs. */
+export const API_BASE_URL = rawApiUrl.replace(/\/api\/v1$/i, '');
+const API_BASE = `${API_BASE_URL}/api/v1`;
 
 // ── Axios instance ─────────────────────────────────────────────────────────────
 export const api: AxiosInstance = axios.create({

@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, type ChangeEvent } from 'react';
 
 interface PsgcItem { code: string; name: string; }
 import engagementService from '../services/engagementService';
-import { api } from '../services/api';
+import { api, API_BASE_URL } from '../services/api';
 import { Button } from './ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Badge } from './ui/badge';
@@ -263,8 +263,7 @@ export function AdminDashboard({
     return Number.isNaN(parsed.getTime()) ? 'N/A' : parsed.toLocaleDateString();
   };
 
-  const rawApiUrl = (import.meta.env.VITE_API_URL ?? 'http://localhost:8000').replace(/\/+$/, '');
-  const backendOrigin = rawApiUrl.replace(/\/api\/v1$/i, '');
+  const backendOrigin = API_BASE_URL;
   const toAbsoluteBackendUrl = (value?: string | null): string | undefined => {
     const raw = String(value || '').trim();
     if (!raw) return undefined;

@@ -54,8 +54,7 @@ const preloadDashboardBundle = (role: AuthUser['role'], trainingStatus?: AuthUse
   }
 };
 
-const rawApiUrl = (import.meta.env.VITE_API_URL ?? 'http://localhost:8000').replace(/\/+$/, '');
-const backendOrigin = rawApiUrl.replace(/\/api\/v1$/i, '');
+const backendOrigin = API_BASE_URL;
 
 const toAbsoluteBackendUrl = (value?: string | null): string | undefined => {
   const raw = String(value || '').trim();
@@ -135,7 +134,7 @@ import notificationService, { type NotificationPageMeta } from "./services/notif
 import announcementService from "./services/announcementService";
 import productService from "./services/productService";
 import trainingClient from "../api/trainingClient";
-import { api } from "./services/api";
+import { api, API_BASE_URL } from "./services/api";
 import { loadAcademicTerm } from "./services/SemesterService";
 import { hasTrainingAccessStatus, isTrainingActiveStatus } from "./utils/status";
 import { normalizePersonName } from "./utils/nameNormalization";
