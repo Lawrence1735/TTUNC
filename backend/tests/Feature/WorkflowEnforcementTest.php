@@ -413,6 +413,7 @@ final class WorkflowEnforcementTest extends TestCase
                 $table->timestamp('requested_at');
                 $table->unsignedBigInteger('fulfilled_by')->nullable();
                 $table->timestamp('fulfilled_at')->nullable();
+                $table->json('summer_scholar_ids')->nullable();
                 $table->timestamps();
                 $table->unique(['talent_group', 'semester', 'year']);
             });
@@ -1774,6 +1775,20 @@ final class WorkflowEnforcementTest extends TestCase
         $this->assertSame('pending', DB::table('scholarships')->where('id', $scholarshipId)->value('status'));
     }
 
+    public function test_director_can_view_a_promoted_trainees_signature_on_their_contract(): void
+    {
+        ['traineeUser' => $traineeUser] = $this->promoteTraineeForContractTest();
+        $contractId = (int) DB::table('scholarship_contracts')->where('user_id', $traineeUser->id)->value('id');
+
+        Sanctum::actingAs($traineeUser);
+        $this->postJson("/api/v1/scholarship/contracts/{$contractId}/sign", [
+            'signature' => UploadedFile::fake()->create('trainee.png', 10, 'image/png'),
+        ])->assertOk();
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'director', 'talent_group' => $traineeUser->talent_group]));
+        $this->getJson("/api/v1/scholarship/contracts/{$contractId}/signature?type=scholar")->assertOk();
+    }
+
     public function test_ssfgo_approval_of_a_promotion_contract_makes_the_trainee_a_scholar(): void
     {
         ['traineeUser' => $traineeUser, 'scholarshipId' => $scholarshipId] = $this->promoteTraineeForContractTest();
@@ -2740,7 +2755,7 @@ final class WorkflowEnforcementTest extends TestCase
         $this->assertCount(1, $summary['absences']);
     }
 
-    public function test_renewal_attendance_counts_every_three_excused_as_one_absence_from_scholar_start(): void
+    public function test_renewal_attendance_counts_every_three_excused_as_one_absence_from_term_start(): void
     {
         $user = User::factory()->create(['role' => 'scholar', 'talent_group' => 'glee-club']);
         $trainee = Trainee::query()->create([
@@ -2753,8 +2768,8 @@ final class WorkflowEnforcementTest extends TestCase
 
         $summary = ScholarshipRenewalAttendance::summarize($user->id, '2nd', 2024);
 
-        $this->assertSame(4, $summary['counted']);
-        $this->assertSame(3, $summary['attended']);
+        $this->assertSame(8, $summary['counted']);
+        $this->assertSame(6, $summary['attended']);
         $this->assertEqualsWithDelta(75.0, $summary['rate'], 0.01);
     }
 
@@ -2865,8 +2880,8 @@ final class WorkflowEnforcementTest extends TestCase
         $this->assertDatabaseHas('scholarships', [
             'user_id' => $passedScholar->id,
             'evaluation_id' => $evaluation->id,
-            'semester' => '1st',
-            'year' => 2026,
+            'semester' => '2nd',
+            'year' => 2027,
             'status' => 'approved',
         ]);
         $this->assertDatabaseMissing('scholarships', ['user_id' => $lowAttendanceScholar->id]);
@@ -2874,6 +2889,66 @@ final class WorkflowEnforcementTest extends TestCase
         $this->assertNotSame('inactive', $failedScholar->fresh()->member_status);
         $this->assertNotNull($failedScholar->fresh()->deactivation_due_at);
         $this->assertNull($passedScholar->fresh()->deactivation_due_at);
+    }
+
+    public function test_summer_approval_saves_summer_alongside_the_first_semester_renewal(): void
+    {
+        $director = User::factory()->create(['role' => 'director', 'talent_group' => 'glee-club']);
+        $cultural = User::factory()->create(['role' => 'cultural_arts_head']);
+        $ssfgo = User::factory()->create(['role' => 'ssfgo']);
+        $scholar = User::factory()->create(['role' => 'scholar', 'talent_group' => 'glee-club']);
+
+        $this->seedAcademicRecord($scholar, '2nd', 2026, 2.5);
+        $this->seedEventAttendance($scholar, '2nd', 2026, ['present', 'present', 'present', 'present']);
+        $trainee = Trainee::query()->create(['user_id' => $scholar->id, 'status' => 'active', 'current_status' => 'active']);
+        $evaluation = Evaluation::query()->create([
+            'trainee_id' => $trainee->id,
+            'evaluation_type' => 'scholar_renewal',
+            'semester' => '2nd',
+            'academic_year' => '2026',
+            'rating' => 85,
+            'recommendation' => 'continue',
+            'recommend_for_renewal' => true,
+            'scholarship_percentage' => 50,
+            'evaluation_date' => Carbon::today()->toDateString(),
+            'attempt_no' => 1,
+            'status' => 'submitted',
+        ]);
+        ScholarshipContract::query()->create([
+            'user_id' => $scholar->id,
+            'semester' => '2nd',
+            'year' => 2026,
+            'status' => ScholarshipContract::STATUS_COMPLETED,
+        ]);
+
+        Sanctum::actingAs($director);
+        $reportId = $this->postJson('/api/v1/scholarship/renewal-reports', [
+            'semester' => '2nd',
+            'year' => 2026,
+        ])->assertCreated()->json('data.id');
+
+        Sanctum::actingAs($cultural);
+        $this->patchJson('/api/v1/scholarship/renewal-reports/' . $reportId . '/confirm', [])->assertOk();
+
+        Sanctum::actingAs($ssfgo);
+        $this->patchJson('/api/v1/scholarship/renewal-reports/' . $reportId . '/approve', [
+            'summer_scholar_ids' => [$scholar->id],
+        ])->assertOk();
+
+        $this->assertDatabaseHas('scholarships', [
+            'user_id' => $scholar->id,
+            'evaluation_id' => $evaluation->id,
+            'semester' => 'Summer',
+            'year' => 2026,
+            'status' => 'approved',
+        ]);
+        $this->assertDatabaseHas('scholarships', [
+            'user_id' => $scholar->id,
+            'evaluation_id' => $evaluation->id,
+            'semester' => '1st',
+            'year' => 2026,
+            'status' => 'approved',
+        ]);
     }
 
     public function test_failed_scholar_is_deactivated_only_after_the_seven_day_grace_period(): void
@@ -2920,6 +2995,8 @@ final class WorkflowEnforcementTest extends TestCase
         $requestResponse = $this->postJson('/api/v1/scholarship/grade-requests', [
             'semester' => '1st',
             'year' => 2026,
+            'incoming_semester' => '2nd',
+            'incoming_year' => 2027,
             'scholar_ids' => [$scholar->id],
         ])->assertCreated();
         $gradeRequestId = $requestResponse->json('data.id');
@@ -2981,6 +3058,8 @@ final class WorkflowEnforcementTest extends TestCase
         $gradeRequestId = $this->postJson('/api/v1/scholarship/grade-requests', [
             'semester' => '1st',
             'year' => 2026,
+            'incoming_semester' => '2nd',
+            'incoming_year' => 2027,
             'scholar_ids' => [$scholar->id],
         ])->assertCreated()->json('data.id');
 
@@ -3010,6 +3089,8 @@ final class WorkflowEnforcementTest extends TestCase
         $requestId = $this->postJson('/api/v1/scholarship/grade-requests', [
             'semester' => '1st',
             'year' => 2026,
+            'incoming_semester' => '2nd',
+            'incoming_year' => 2027,
             'scholar_ids' => [$gleeScholar->id],
         ])->assertCreated()->json('data.id');
 
@@ -3027,6 +3108,8 @@ final class WorkflowEnforcementTest extends TestCase
         $this->postJson('/api/v1/scholarship/grade-requests', [
             'semester' => '1st',
             'year' => 2026,
+            'incoming_semester' => '2nd',
+            'incoming_year' => 2027,
             'scholar_ids' => [$bandScholar->id],
         ])->assertCreated()
             ->assertJsonPath('data.talent_group', 'marching-band');
@@ -3058,6 +3141,8 @@ final class WorkflowEnforcementTest extends TestCase
         $this->postJson('/api/v1/scholarship/grade-requests', [
             'semester' => '1st',
             'year' => 2026,
+            'incoming_semester' => '2nd',
+            'incoming_year' => 2027,
             'scholar_ids' => [$inactiveScholar->id],
         ])->assertUnprocessable()
             ->assertJsonPath('invalid_scholar_ids.0', $inactiveScholar->id);
@@ -3066,6 +3151,8 @@ final class WorkflowEnforcementTest extends TestCase
         $gradeRequestId = $this->postJson('/api/v1/scholarship/grade-requests', [
             'semester' => '1st',
             'year' => 2026,
+            'incoming_semester' => '2nd',
+            'incoming_year' => 2027,
             'scholar_ids' => [$activeScholar->id],
         ])->assertCreated()->json('data.id');
 
@@ -3075,6 +3162,161 @@ final class WorkflowEnforcementTest extends TestCase
             ->assertJsonPath('data.0.id', $gradeRequestId)
             ->assertJsonCount(1, 'data.0.needs_grades')
             ->assertJsonPath('data.0.needs_grades.0.name', 'Active Scholar');
+    }
+
+    public function test_grade_request_must_come_from_the_term_before_the_incoming_renewal(): void
+    {
+        $director = User::factory()->create(['role' => 'director', 'talent_group' => 'glee-club']);
+        $scholar = User::factory()->create(['role' => 'scholar', 'talent_group' => 'glee-club']);
+
+        Sanctum::actingAs($director);
+        $this->postJson('/api/v1/scholarship/grade-requests', [
+            'semester' => '2nd',
+            'year' => 2027,
+            'incoming_semester' => '2nd',
+            'incoming_year' => 2027,
+            'scholar_ids' => [$scholar->id],
+        ])->assertUnprocessable()
+            ->assertJsonPath('message', 'To renew scholars for 2nd 2027, grades must be requested from 1st 2026.');
+        $this->assertDatabaseCount('scholarship_grade_requests', 0);
+    }
+
+    public function test_summer_renewal_requires_second_semester_grades_of_the_same_year(): void
+    {
+        $director = User::factory()->create(['role' => 'director', 'talent_group' => 'glee-club']);
+        $scholar = User::factory()->create(['role' => 'scholar', 'talent_group' => 'glee-club']);
+
+        Sanctum::actingAs($director);
+        $this->postJson('/api/v1/scholarship/grade-requests', [
+            'semester' => '1st',
+            'year' => 2026,
+            'incoming_semester' => 'summer',
+            'incoming_year' => 2026,
+            'scholar_ids' => [$scholar->id],
+        ])->assertUnprocessable()
+            ->assertJsonPath('message', 'To renew scholars for summer 2026, grades must be requested from 2nd 2026.');
+
+        $this->postJson('/api/v1/scholarship/grade-requests', [
+            'semester' => '2nd',
+            'year' => 2026,
+            'incoming_semester' => 'summer',
+            'incoming_year' => 2026,
+            'scholar_ids' => [$scholar->id],
+        ])->assertCreated()
+            ->assertJsonPath('data.semester', '2nd')
+            ->assertJsonPath('data.year', 2026);
+    }
+
+    public function test_first_semester_renewal_does_not_require_summer(): void
+    {
+        $director = User::factory()->create(['role' => 'director', 'talent_group' => 'glee-club']);
+        $scholar = User::factory()->create(['role' => 'scholar', 'talent_group' => 'glee-club']);
+
+        Sanctum::actingAs($director);
+        $this->postJson('/api/v1/scholarship/grade-requests', [
+            'semester' => '2nd',
+            'year' => 2026,
+            'incoming_semester' => '1st',
+            'incoming_year' => 2026,
+            'scholar_ids' => [$scholar->id],
+        ])->assertCreated()
+            ->assertJsonPath('data.semester', '2nd')
+            ->assertJsonPath('data.year', 2026);
+    }
+
+    public function test_summer_selection_is_saved_on_the_grade_request_and_prefills_the_approval(): void
+    {
+        $director = User::factory()->create(['role' => 'director', 'talent_group' => 'glee-club']);
+        $cultural = User::factory()->create(['role' => 'cultural_arts_head']);
+        $ssfgo = User::factory()->create(['role' => 'ssfgo']);
+        $scholar = User::factory()->create(['role' => 'scholar', 'talent_group' => 'glee-club']);
+
+        $this->seedAcademicRecord($scholar, '2nd', 2026, 2.5);
+        $this->seedEventAttendance($scholar, '2nd', 2026, ['present', 'present', 'present', 'present']);
+        $trainee = Trainee::query()->create(['user_id' => $scholar->id, 'status' => 'active', 'current_status' => 'active']);
+        Evaluation::query()->create([
+            'trainee_id' => $trainee->id,
+            'evaluation_type' => 'scholar_renewal',
+            'semester' => '2nd',
+            'academic_year' => '2026',
+            'rating' => 85,
+            'recommendation' => 'continue',
+            'recommend_for_renewal' => true,
+            'scholarship_percentage' => 50,
+            'evaluation_date' => Carbon::today()->toDateString(),
+            'attempt_no' => 1,
+            'status' => 'submitted',
+        ]);
+        ScholarshipContract::query()->create([
+            'user_id' => $scholar->id,
+            'semester' => '2nd',
+            'year' => 2026,
+            'status' => ScholarshipContract::STATUS_COMPLETED,
+        ]);
+
+        Sanctum::actingAs($director);
+        $this->postJson('/api/v1/scholarship/grade-requests', [
+            'semester' => '2nd',
+            'year' => 2026,
+            'incoming_semester' => 'summer',
+            'incoming_year' => 2026,
+            'scholar_ids' => [$scholar->id],
+        ])->assertCreated();
+
+        $this->assertSame(
+            [$scholar->id],
+            ScholarshipGradeRequest::query()->where('semester', '2nd')->where('year', 2026)->firstOrFail()->summer_scholar_ids,
+        );
+
+        $reportId = $this->postJson('/api/v1/scholarship/renewal-reports', [
+            'semester' => '2nd',
+            'year' => 2026,
+        ])->assertCreated()->json('data.id');
+
+        Sanctum::actingAs($cultural);
+        $this->patchJson('/api/v1/scholarship/renewal-reports/' . $reportId . '/confirm', [])->assertOk();
+
+        // No summer_scholar_ids in the body: the approval uses the Director's saved selection.
+        Sanctum::actingAs($ssfgo);
+        $this->patchJson('/api/v1/scholarship/renewal-reports/' . $reportId . '/approve', [])->assertOk();
+
+        $this->assertDatabaseHas('scholarships', ['user_id' => $scholar->id, 'semester' => 'Summer', 'year' => 2026, 'status' => 'approved']);
+        $this->assertDatabaseHas('scholarships', ['user_id' => $scholar->id, 'semester' => '1st', 'year' => 2026, 'status' => 'approved']);
+        $this->assertDatabaseMissing('scholarships', ['user_id' => $scholar->id, 'year' => 2027]);
+    }
+
+    public function test_summer_selection_is_recorded_after_second_semester_grades_are_fulfilled(): void
+    {
+        $director = User::factory()->create(['role' => 'director', 'talent_group' => 'glee-club']);
+        $scholar = User::factory()->create(['role' => 'scholar', 'talent_group' => 'glee-club']);
+        $gradeRequest = ScholarshipGradeRequest::query()->create([
+            'talent_group' => 'glee-club',
+            'semester' => '2nd',
+            'year' => 2026,
+            'status' => 'fulfilled',
+            'requested_by' => $director->id,
+            'requested_at' => Carbon::now(),
+        ]);
+        $gradeRequest->scholars()->attach($scholar->id);
+
+        Sanctum::actingAs($director);
+        $this->postJson('/api/v1/scholarship/grade-requests', [
+            'semester' => '2nd',
+            'year' => 2026,
+            'incoming_semester' => 'summer',
+            'incoming_year' => 2026,
+            'scholar_ids' => [$scholar->id],
+        ])->assertOk()->assertJsonPath('already_requested', true);
+
+        $this->assertSame([$scholar->id], $gradeRequest->fresh()->summer_scholar_ids);
+
+        $this->postJson('/api/v1/scholarship/grade-requests', [
+            'semester' => '2nd',
+            'year' => 2026,
+            'incoming_semester' => '1st',
+            'incoming_year' => 2026,
+            'scholar_ids' => [$scholar->id],
+        ])->assertConflict();
     }
 
     public function test_ssfgo_import_accepts_bom_and_spaced_header_names(): void

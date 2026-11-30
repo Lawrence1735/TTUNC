@@ -9,9 +9,11 @@ use App\Models\AcademicRecord;
 use App\Models\ScholarshipGradeRequest;
 use App\Models\User;
 use App\Services\NotificationService;
+use App\Services\RenewalTermMapper;
 use App\Services\ScholarshipRenewalEligibility;
 use App\Support\Roles;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -84,6 +86,20 @@ final class ScholarshipGradeRequestController extends Controller
         return response()->json(['data' => $requests]);
     }
 
+    /**
+     * @param  Collection<int, int>  $scholarIds
+     * @return list<int>
+     */
+    private function mergeSummerScholarIds(ScholarshipGradeRequest $gradeRequest, Collection $scholarIds): array
+    {
+        return collect($gradeRequest->summer_scholar_ids ?? [])
+            ->merge($scholarIds)
+            ->map(fn ($id): int => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
     public function store(Request $request): JsonResponse
     {
         $actor = $request->user();
@@ -92,12 +108,22 @@ final class ScholarshipGradeRequestController extends Controller
         }
 
         $data = $request->validate([
-            'semester' => ['required', 'string', 'max:50'],
+            'semester' => ['required', 'string', 'in:1st,2nd'],
             'year' => ['required', 'integer', 'min:2000', 'max:2100'],
+            'incoming_semester' => ['required', 'string', 'in:1st,2nd,summer'],
+            'incoming_year' => ['required', 'integer', 'min:2000', 'max:2100'],
             'scholar_ids' => ['required', 'array', 'min:1'],
             'scholar_ids.*' => ['integer'],
             'talent_group' => ['nullable', 'string', 'max:120'],
         ]);
+
+        $requiredTerm = RenewalTermMapper::evaluationFor($data['incoming_semester'], (int) $data['incoming_year']);
+        if ($requiredTerm['semester'] !== $data['semester'] || $requiredTerm['year'] !== (int) $data['year']) {
+            return response()->json([
+                'message' => "To renew scholars for {$data['incoming_semester']} {$data['incoming_year']}, grades must be requested from {$requiredTerm['semester']} {$requiredTerm['year']}.",
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
         // Evaluators have no talent group of their own; they must name the group in the payload.
         $talentGroup = $actor->isEvaluator()
             ? trim((string) ($data['talent_group'] ?? ''))
@@ -132,11 +158,27 @@ final class ScholarshipGradeRequestController extends Controller
             ],
         );
 
+        $isSummer = $data['incoming_semester'] === 'summer';
+
         if (! $gradeRequest->wasRecentlyCreated && $gradeRequest->status === 'fulfilled') {
-            return response()->json(['message' => 'Grades for this term have already been supplied.'], Response::HTTP_CONFLICT);
+            if (! $isSummer) {
+                return response()->json(['message' => 'Grades for this term have already been supplied.'], Response::HTTP_CONFLICT);
+            }
+
+            // The 2nd semester grades already exist, so a Summer selection only records who takes Summer classes.
+            $gradeRequest->forceFill(['summer_scholar_ids' => $this->mergeSummerScholarIds($gradeRequest, $activeIds)])->save();
+
+            return response()->json([
+                'data' => $gradeRequest->load(['requester:id,name', 'fulfiller:id,name', 'scholars:id,name,student_id']),
+                'already_requested' => true,
+            ], Response::HTTP_OK);
         }
 
         $gradeRequest->scholars()->syncWithoutDetaching($activeIds->all());
+
+        if ($isSummer) {
+            $gradeRequest->forceFill(['summer_scholar_ids' => $this->mergeSummerScholarIds($gradeRequest, $activeIds)])->save();
+        }
 
         if ($gradeRequest->wasRecentlyCreated) {
             $this->notifications->notifyRoles(

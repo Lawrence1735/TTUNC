@@ -6,6 +6,9 @@ import { ScholarshipContractDocument } from './ScholarshipContractDocument';
 import { formatSlotLabel, toLocalDateTimeParts } from '../utils/evaluationSlots';
 import { buildRenewalCriteria } from '../utils/renewalCriteria';
 
+// Notes auto-saved by the evaluation form when Strengths and Areas for Improvement were left blank.
+const EMPTY_STRENGTHS_TEMPLATE = /^\s*Strengths:\s*(\n\s*)?Areas for Improvement:\s*$/i;
+
 export type ScholarRecord = {
   semester: string;
   year: number | string;
@@ -32,11 +35,17 @@ export type ScholarEvaluation = {
   adjectival_rating?: string | null;
   recommendation?: string | null;
   evaluation_date?: string | null;
+  strengths?: string | null;
+  improvements?: string | null;
   notes?: string | null;
+  section_a?: unknown;
+  section_b?: unknown;
+  section_c?: unknown;
 };
 
 interface ScholarContractDetailDrawerProps {
   contract: ScholarshipContract;
+  role: 'scholar' | 'trainee';
   record: ScholarRecord | null;
   evaluation: ScholarEvaluation | null;
   onChanged: () => void;
@@ -59,7 +68,7 @@ const formatDate = (raw: string | null | undefined): string => {
   return parsed.toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', year: 'numeric' });
 };
 
-export function ScholarContractDetailDrawer({ contract, record, evaluation, onChanged, onClose }: ScholarContractDetailDrawerProps) {
+export function ScholarContractDetailDrawer({ contract, role, record, evaluation, onChanged, onClose }: ScholarContractDetailDrawerProps) {
   const [tab, setTab] = useState<'evaluation' | 'contract'>('evaluation');
   const gradeEligibility = record?.renewal_grade_eligibility ?? null;
   const attendance = record?.renewal_attendance ?? null;
@@ -73,7 +82,7 @@ export function ScholarContractDetailDrawer({ contract, record, evaluation, onCh
         ? 'not_eligible'
         : 'conditional';
   const resultBadge = RESULT_BADGE[resultKey];
-  const criteria = buildRenewalCriteria(record?.renewal_evaluation, contract.user?.talent_group);
+  const criteria = buildRenewalCriteria(record?.renewal_evaluation ?? evaluation, contract.user?.talent_group);
   const scheduledParts = contract.evaluation_scheduled_at ? toLocalDateTimeParts(contract.evaluation_scheduled_at) : null;
   const hasContractDocument = contract.status !== 'grades_requested' && contract.status !== 'not_eligible';
 
@@ -119,6 +128,8 @@ export function ScholarContractDetailDrawer({ contract, record, evaluation, onCh
         <div className="flex-1 space-y-5 overflow-y-auto p-4">
           {tab === 'evaluation' && (
             <>
+              {role === 'scholar' && (
+              <>
               <section className="space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <h4 className="text-sm font-semibold text-[#1A1A1A]">Eligibility</h4>
@@ -184,8 +195,11 @@ export function ScholarContractDetailDrawer({ contract, record, evaluation, onCh
                 )}
               </section>
 
+              </>
+              )}
+
               <section className="space-y-3">
-                <h4 className="text-sm font-semibold text-[#1A1A1A]">Evaluation result</h4>
+                <h4 className="text-sm font-semibold text-[#1A1A1A]">Final evaluation summary</h4>
                 {evaluation ? (
                   <div className="grid grid-cols-2 gap-3 rounded-md border border-[#e0e0e0] p-3 text-sm">
                     <div>
@@ -225,7 +239,19 @@ export function ScholarContractDetailDrawer({ contract, record, evaluation, onCh
                         ))}
                       </div>
                     )}
-                    {evaluation.notes && (
+                    {evaluation.strengths && (
+                      <div className="col-span-2">
+                        <p className="text-xs text-[#6c757d]">Strengths</p>
+                        <p className="whitespace-pre-line">{evaluation.strengths}</p>
+                      </div>
+                    )}
+                    {evaluation.improvements && (
+                      <div className="col-span-2">
+                        <p className="text-xs text-[#6c757d]">Areas for improvement</p>
+                        <p className="whitespace-pre-line">{evaluation.improvements}</p>
+                      </div>
+                    )}
+                    {evaluation.notes && !EMPTY_STRENGTHS_TEMPLATE.test(evaluation.notes) && (
                       <div className="col-span-2">
                         <p className="text-xs text-[#6c757d]">Notes</p>
                         <p className="whitespace-pre-line">{evaluation.notes}</p>
@@ -251,7 +277,7 @@ export function ScholarContractDetailDrawer({ contract, record, evaluation, onCh
 
           {tab === 'contract' && (
             hasContractDocument ? (
-              <ScholarshipContractDocument contract={contract} role="scholar" onChanged={onChanged} />
+              <ScholarshipContractDocument contract={contract} role={role} onChanged={onChanged} />
             ) : (
               <p className="flex items-center gap-2 text-sm text-[#6c757d]">
                 <CheckCircle className="h-4 w-4" />

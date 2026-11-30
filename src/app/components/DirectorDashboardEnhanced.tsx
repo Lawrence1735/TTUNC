@@ -2887,6 +2887,28 @@ export function DirectorDashboardEnhanced({
       // Save to backend
       const savedChapterEvaluation = await trainingClient.createEvaluation(chapterEvalData);
 
+      // Persist chapter completion before the UI reflects it, so a failed save never shows as completed.
+      if (passed) {
+        const previousChapters = traineeChapters[traineeId] || {};
+        const nextChapters = {
+          ...previousChapters,
+          [chapterNum]: true,
+        };
+        setTraineeChapters(prev => ({
+          ...prev,
+          [traineeId]: nextChapters,
+        }));
+        try {
+          await persistTraineeTrainingState(traineeId, { chapters: nextChapters });
+        } catch (persistErr: any) {
+          setTraineeChapters(prev => ({
+            ...prev,
+            [traineeId]: previousChapters,
+          }));
+          throw new Error(persistErr?.message || 'Failed to save chapter completion progress');
+        }
+      }
+
       // Keep global evaluations list updated so attempt counters refresh immediately.
       const chapterEvalId = savedChapterEvaluation?.id;
       if (chapterEvalId) {
@@ -2909,30 +2931,6 @@ export function DirectorDashboardEnhanced({
         setEvaluations((prev) => [...prev, chapterEvaluationRow]);
       }
 
-      // If passed, auto-mark chapter as complete in traineeChapters and persist
-      if (passed) {
-        const previousChapters = traineeChapters[traineeId] || {};
-        const nextChapters = {
-          ...previousChapters,
-          [chapterNum]: true,
-        };
-        setTraineeChapters(prev => ({
-          ...prev,
-          [traineeId]: nextChapters,
-        }));
-        try {
-          await persistTraineeTrainingState(traineeId, { chapters: nextChapters });
-          await refetchTrainees();
-        } catch (persistErr: any) {
-          // Roll back optimistic chapter completion when backend persistence fails.
-          setTraineeChapters(prev => ({
-            ...prev,
-            [traineeId]: previousChapters,
-          }));
-          throw new Error(persistErr?.message || 'Failed to save chapter completion progress');
-        }
-      }
-
       // Update frontend evaluation state
       setChapterEvaluations(prev => ({
         ...prev,
@@ -2950,6 +2948,7 @@ export function DirectorDashboardEnhanced({
       toast.success(`Chapter ${chapterNum} evaluation recorded. Average: ${average.toFixed(2)} – ${passed ? 'Passed ✓' : 'Needs Improvement ⚠'}`);
       setShowChapterEvalDialog(false);
       setSelectedChapterForEval(null);
+      void refetchTrainees();
     } catch (error: any) {
       const errorMessage = error.errors?.message || error.message || 'Failed to save chapter evaluation';
       toast.error(`Error: ${errorMessage}`);

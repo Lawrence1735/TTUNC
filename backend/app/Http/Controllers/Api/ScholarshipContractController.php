@@ -14,8 +14,8 @@ use App\Models\User;
 use App\Services\AccountDeactivationService;
 use App\Services\NotificationService;
 use App\Services\ScheduleConflictService;
+use App\Services\ScholarshipFormSnapshot;
 use App\Services\ScholarshipRenewalEligibility;
-use App\Services\SemesterService;
 use App\Services\WorkflowTransitionService;
 use App\Support\Roles;
 use DomainException;
@@ -37,6 +37,7 @@ final class ScholarshipContractController extends Controller
         private NotificationService $notifications,
         private WorkflowTransitionService $workflowTransitions,
         private AccountDeactivationService $deactivation,
+        private ScholarshipFormSnapshot $formSnapshot,
     ) {
     }
 
@@ -48,7 +49,7 @@ final class ScholarshipContractController extends Controller
         }
 
         $query = ScholarshipContract::query()
-            ->with(['user:id,name,student_id,talent_group_id', 'requester:id,name,suffix', 'endorser:id,name,suffix', 'approver:id,name,suffix', 'directorSigner:id,name,suffix', 'evaluator:id,name,suffix'])
+            ->with(['user:id,name,student_id,talent_group_id,department,year_level,phone,email', 'requester:id,name,suffix', 'endorser:id,name,suffix', 'approver:id,name,suffix', 'directorSigner:id,name,suffix', 'evaluator:id,name,suffix'])
             ->orderByDesc('requested_at');
 
         if (in_array((string) $actor->role, ['scholar', 'trainee'], true)) {
@@ -265,7 +266,7 @@ final class ScholarshipContractController extends Controller
             'evaluation_venue' => $data['evaluation_venue'] ?? null,
             'reschedule_reason' => $isReschedule ? ($data['reschedule_reason'] ?? null) : null,
             'scheduled_by' => (int) $actor->id,
-            'form_snapshot' => $this->buildFormSnapshot($contract),
+            'form_snapshot' => $this->formSnapshot->build($contract),
             // Reopening a lapsed contract discards the previous result and signatures so the scholar signs again.
             'signature_path' => null,
             'signed_at' => null,
@@ -812,7 +813,7 @@ final class ScholarshipContractController extends Controller
     public function updateForm(Request $request, ScholarshipContract $contract): JsonResponse
     {
         $actor = $request->user();
-        $isOwnScholar = $actor->role === 'scholar' && (int) $contract->user_id === (int) $actor->id;
+        $isOwnScholar = in_array($actor->role, ['scholar', 'trainee'], true) && (int) $contract->user_id === (int) $actor->id;
         if (! $isOwnScholar && ! $this->canDirectorManage($actor, $contract)) {
             return response()->json(['message' => 'You cannot edit this scholarship form.'], Response::HTTP_FORBIDDEN);
         }
@@ -832,7 +833,7 @@ final class ScholarshipContractController extends Controller
         ]);
 
         $contract->loadMissing('user');
-        $snapshot = $contract->form_snapshot ?? $this->buildFormSnapshot($contract);
+        $snapshot = $contract->form_snapshot ?? $this->formSnapshot->build($contract);
         $contract->forceFill(['form_snapshot' => array_merge($snapshot, $data)])->save();
 
         return response()->json(['data' => $this->loadContract($contract)]);
@@ -920,8 +921,20 @@ final class ScholarshipContractController extends Controller
 
     private function canDirectorManage(User $actor, ScholarshipContract $contract): bool
     {
-        return $actor->isDirectorOrEvaluator()
-            && $this->scholarIdsInGroup($this->actorTalentGroup($actor), [(int) $contract->user_id]) !== [];
+        if (! $actor->isDirectorOrEvaluator()) {
+            return false;
+        }
+
+        $talentGroup = $this->actorTalentGroup($actor);
+        if ($talentGroup !== null && trim($talentGroup) === '') {
+            return false;
+        }
+
+        // Trainees promoted to scholar keep the trainee role until accepted, so match any role in the group.
+        return User::query()
+            ->whereKey($contract->user_id)
+            ->when($talentGroup !== null, fn ($query) => $query->forTalentGroup($talentGroup))
+            ->exists();
     }
 
     /** Null for an evaluator, which lifts the talent-group filter; otherwise the actor's own group. */
@@ -948,45 +961,23 @@ final class ScholarshipContractController extends Controller
         return $query->pluck('id')->map(fn ($id): int => (int) $id)->all();
     }
 
-    /** @return array<string, string|null> */
-    private function buildFormSnapshot(ScholarshipContract $contract): array
-    {
-        $user = $contract->user;
-        $talentGroup = (string) $user->talent_group;
-
-        return [
-            'name' => (string) $user->name,
-            'student_number' => $user->student_id,
-            'department' => $user->department,
-            'year_level' => $user->year_level,
-            'mobile_phone' => $user->phone,
-            'email' => $user->email,
-            'scholarship' => $talentGroup !== ''
-                ? ucwords(str_replace('-', ' ', $talentGroup)) . ' Scholarship'
-                : 'Talent Group Scholarship',
-            'semester_school_year' => $this->semesterSchoolYearLabel($contract),
-        ];
-    }
-
-    private function semesterSchoolYearLabel(ScholarshipContract $contract): string
-    {
-        $term = SemesterService::describeTerm((string) $contract->semester, (int) $contract->year);
-
-        return $term !== null
-            ? "{$term['name']}, SY {$term['academic_year']}"
-            : $contract->semester . ' Semester, SY ' . $contract->year;
-    }
-
     /** @param iterable<ScholarshipContract> $contracts */
     private function withGradeFlags(iterable $contracts): Collection
     {
         $contracts = collect($contracts);
+        $userIds = $contracts->pluck('user_id')->unique()->all();
         $recordKeys = AcademicRecord::query()
-            ->whereIn('user_id', $contracts->pluck('user_id')->unique()->all())
+            ->whereIn('user_id', $userIds)
             ->get(['user_id', 'semester', 'year'])
             ->mapWithKeys(fn (AcademicRecord $record): array => [$record->user_id . '|' . $record->semester . '|' . $record->year => true]);
+        // A promoted trainee's first scholarship comes from the trainee_final evaluation for the same term.
+        $promotionKeys = Scholarship::query()
+            ->whereIn('user_id', $userIds)
+            ->whereHas('evaluation', fn ($query) => $query->where('evaluation_type', 'trainee_final'))
+            ->get(['user_id', 'semester', 'year'])
+            ->mapWithKeys(fn (Scholarship $scholarship): array => [$scholarship->user_id . '|' . $scholarship->semester . '|' . $scholarship->year => true]);
 
-        return $contracts->each(function (ScholarshipContract $contract) use ($recordKeys): void {
+        return $contracts->each(function (ScholarshipContract $contract) use ($recordKeys, $promotionKeys): void {
             // Presentation only: GET must not persist READY. The scheduled command and write endpoints save it.
             $attributes = $this->readyAttributesIfRecorded($contract);
             if ($attributes !== null) {
@@ -996,6 +987,11 @@ final class ScholarshipContractController extends Controller
                 'has_grades',
                 $recordKeys->has($contract->user_id . '|' . $contract->semester . '|' . $contract->year),
             );
+            $contract->setAttribute(
+                'from_promotion',
+                $promotionKeys->has($contract->user_id . '|' . $contract->semester . '|' . $contract->year),
+            );
+            $this->formSnapshot->present($contract);
             $this->markOverdue($contract);
         });
     }
@@ -1015,6 +1011,7 @@ final class ScholarshipContractController extends Controller
     {
         $loaded = $contract->fresh(['user:id,name,student_id,talent_group_id', 'requester:id,name,suffix', 'endorser:id,name,suffix', 'approver:id,name,suffix', 'directorSigner:id,name,suffix', 'evaluator:id,name,suffix']);
         $this->markReadyIfRecorded($loaded);
+        $this->formSnapshot->present($loaded);
         $this->markOverdue($loaded);
 
         return $loaded;

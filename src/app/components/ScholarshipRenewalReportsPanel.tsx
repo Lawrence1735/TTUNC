@@ -60,6 +60,7 @@ type GradeRequest = {
   status: 'pending' | 'fulfilled';
   requested_at: string;
   fulfilled_at?: string | null;
+  summer_scholar_ids?: number[] | null;
   needs_grades?: Array<{ name: string; student_id?: string | null; reason: string }>;
   requester?: { name: string };
   fulfiller?: { name: string };
@@ -105,6 +106,35 @@ const PRE_EVALUATION_CONTRACT_STATUSES = ['grades_requested', 'not_eligible', 'r
 const SSFGO_VISIBLE_CONTRACT_STATUSES = ['pending_ssfgo_approval', 'completed'];
 const normalizeGwaText = (value: string) => value.replace(/\boverall\s+(gpa|gwa)\b/gi, 'term GWA');
 
+// Renewal terms: 1st Y (Aug–Dec) renews 2nd Y+1 (Jan–May); 2nd Y renews 1st Y. Summer does not renew.
+const incomingRenewalTerm = (semester: string, year: number): { semester: string; year: number } | null => {
+  if (semester === '1st') return { semester: '2nd', year: year + 1 };
+  if (semester === '2nd') return { semester: '1st', year };
+  return null;
+};
+const requiredGradesTerm = (incomingSemester: string, incomingYear: number): { semester: string; year: number } | null => {
+  if (incomingSemester === '2nd') return { semester: '1st', year: incomingYear - 1 };
+  if (incomingSemester === '1st') return { semester: '2nd', year: incomingYear };
+  // Summer is optional and only scholars who take Summer classes need it; it is evaluated from 2nd semester.
+  if (incomingSemester === 'summer') return { semester: '2nd', year: incomingYear };
+  return null;
+};
+const semesterSentence = (semester: string, year: number) =>
+  semester.toLowerCase() === 'summer' ? `Summer ${year}` : `${semester} Semester ${year}`;
+const buildGradeCsvTemplate = (semester: string, year: number) =>
+  `student_id,semester,year,gpa,course,Math 101,English 102\n23-12345,${semester},${year},1.75,Bachelor of Arts,1.5,2.0\n`;
+// Uses the request's evaluation term so the template matches what the SSFGO import will validate.
+const downloadGradeCsvTemplate = (semester: string, year: number) => {
+  const url = URL.createObjectURL(new Blob([buildGradeCsvTemplate(semester, year)], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `grades-template-${semester}-semester-${year}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+};
+
 // A scholar counts as processed once a contract exists for them, which covers finished renewals too.
 function ProcessedProgress({ processed, total, label, ariaLabel }: { processed: number; total: number; label: string; ariaLabel: string }) {
   const percent = total > 0 ? Math.round((processed / total) * 100) : 0;
@@ -137,6 +167,24 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
   const term = controlledTerm ?? internalTerm;
   const requestSemester = term.semester;
   const requestYear = term.year;
+  // Summer shares its evaluation term (2nd) with the 1st-semester renewal, so it needs its own flag.
+  const [isSummerIncoming, setIsSummerIncoming] = useState(false);
+  const isSummerMode = isSummerIncoming && requestSemester === '2nd';
+  const incomingTerm = isSummerMode
+    ? { semester: 'Summer', year: requestYear }
+    : incomingRenewalTerm(requestSemester, requestYear);
+  const incomingSemesterKey = isSummerMode ? 'summer' : (incomingTerm?.semester ?? '');
+  // The director picks the incoming renewal term; the grades term is derived from it.
+  const setIncomingTerm = (incomingSemester: string, incomingYear: number) => {
+    if (incomingSemester === 'summer') {
+      setIsSummerIncoming(true);
+      setTerm({ semester: '2nd', year: incomingYear });
+      return;
+    }
+    setIsSummerIncoming(false);
+    const gradesTerm = requiredGradesTerm(incomingSemester, incomingYear);
+    if (gradesTerm) setTerm(gradesTerm);
+  };
   const setTerm = (next: { semester: string; year: number }) => {
     if (onTermChange) {
       onTermChange(next);
@@ -149,6 +197,9 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
   const [importingGradeRequestId, setImportingGradeRequestId] = useState<number | null>(null);
   const [promotions, setPromotions] = useState<any[]>([]);
   const [approvingPromotionId, setApprovingPromotionId] = useState<number | null>(null);
+  const [approvingReportId, setApprovingReportId] = useState<number | null>(null);
+  // SSFGO's Summer choices per renewal report; missing entries fall back to the Director's saved selection.
+  const [summerSelections, setSummerSelections] = useState<Record<number, number[]>>({});
   const [activeGroupSlug, setActiveGroupSlug] = useState<string>(TALENT_GROUP_TABS[0].slug);
   const [drawerSelection, setDrawerSelection] = useState<DrawerSelection | null>(null);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('evaluation');
@@ -239,11 +290,18 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
     && report.year === gradeRequest.year
   )));
   const handleRequestGrades = async () => {
+    const incoming = incomingTerm;
+    if (!incoming) {
+      toast.error('Grades can only be requested for 1st, 2nd or Summer renewals.');
+      return;
+    }
     try {
       setIsRequestingGrades(true);
       const response = await api.post<any>('scholarship/grade-requests', {
         semester: requestSemester,
         year: requestYear,
+        incoming_semester: incoming.semester.toLowerCase(),
+        incoming_year: incoming.year,
         scholar_ids: selectedScholarIds,
       });
       setSelectedScholarIds([]);
@@ -300,6 +358,20 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
       toast.error(String(rowError || error?.response?.data?.message || 'Academic record import failed.'));
     } finally {
       setImportingGradeRequestId(null);
+    }
+  };
+
+  const handleApproveRenewalReport = async (report: RenewalReport, summerScholarIds: number[]) => {
+    try {
+      setApprovingReportId(report.id);
+      await api.patch(`scholarship/renewal-reports/${report.id}/approve`, { summer_scholar_ids: summerScholarIds });
+      toast.success('Renewal report approved.');
+      await loadPanelData();
+      onDataChanged?.();
+    } catch (error: any) {
+      toast.error(error?.response?.data?.message || 'Failed to approve the renewal report.');
+    } finally {
+      setApprovingReportId(null);
     }
   };
 
@@ -643,11 +715,13 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
           className="grid grid-cols-1 sm:grid-cols-2 gap-4 lg:grid-cols-4"
           aria-label="Quick stats"
         >
-          <DashboardQuickStatCard
-            label="Pending Grade Requests"
-            value={activeGroupPendingGrades}
-            onClick={() => scrollToSection(gradeRequestsSectionRef.current)}
-          />
+          {role !== 'cultural_arts_head' && (
+            <DashboardQuickStatCard
+              label="Pending Grade Requests"
+              value={activeGroupPendingGrades}
+              onClick={() => scrollToSection(gradeRequestsSectionRef.current)}
+            />
+          )}
           <DashboardQuickStatCard
             label="Trainee Promotions"
             value={activeGroupCurrentTermPromotions}
@@ -725,9 +799,20 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
                           [gradeRequest.id]: event.target.files?.[0],
                         }))}
                       />
-                      <p className="text-xs text-[#6c757d]">
-                        Must include student_id, semester, year, gpa, and subject grades for {gradeRequest.talent_group}.
-                      </p>
+                      <div className="space-y-1 text-xs text-[#6c757d]">
+                        <p>
+                          Required columns: <span className="font-medium">student_id</span>, <span className="font-medium">semester</span>, <span className="font-medium">year</span>, <span className="font-medium">gpa</span> (term GWA, 1.00–5.00), and at least one subject column with its grade. Optional: <span className="font-medium">course</span>.
+                        </p>
+                        <p>Semester and year must match {gradeRequest.semester} {gradeRequest.year}. Students must be scholars in {gradeRequest.talent_group}.</p>
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <Button type="button" variant="outline" size="sm" onClick={() => downloadGradeCsvTemplate(gradeRequest.semester, gradeRequest.year)}>
+                            <FileText className="mr-2 h-4 w-4" />
+                            Download CSV Template
+                          </Button>
+                          <span>Template uses {semesterSentence(gradeRequest.semester, gradeRequest.year)}.</span>
+                        </div>
+                        <pre className="overflow-x-auto rounded bg-slate-50 p-2 text-[11px] text-slate-700">{buildGradeCsvTemplate(gradeRequest.semester, gradeRequest.year).trimEnd()}</pre>
+                      </div>
                     </div>
                     <Button
                       onClick={() => void handleImportGrades(gradeRequest)}
@@ -868,10 +953,90 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
                       <p className="mt-1 text-xs text-[#6c757d]">
                         {folder.rows.length} scholar{folder.rows.length === 1 ? '' : 's'} · Eligible {folder.counts.both_passed} · Conditional {folder.counts.grade_failed + folder.counts.performance_failed} · Not eligible {folder.counts.both_failed} · Pending {folder.counts.pending}
                       </p>
+                      <p className="mt-1 text-xs text-[#6c757d]">
+                        Evaluation Term: {formatBatchLabel(folder.semester, folder.year)} · Incoming Renewal Semester: {(() => { const next = incomingRenewalTerm(folder.semester, folder.year); return next ? formatBatchLabel(next.semester, next.year) : 'Not renewable'; })()}
+                      </p>
                     </div>
                     <ChevronDown className="h-4 w-4 shrink-0 text-[#6c757d] transition-transform group-open:rotate-180" />
                   </summary>
                   <div className="space-y-4 border-t border-[#e0e0e0] p-3">
+                    {role === 'ssfgo' && (() => {
+                      const report = reports.find((item) => (
+                        item.talent_group === activeGroupSlug
+                        && item.semester === folder.semester
+                        && Number(item.year) === folder.year
+                      ));
+                      if (!report) return null;
+                      const passedResults = report.results.filter((result) => result.evaluation_result === 'passed');
+                      const passedIds = passedResults.map((result) => Number(result.scholar_id));
+                      const gradeRequest = gradeRequests.find((item) => (
+                        item.talent_group === report.talent_group
+                        && item.semester === report.semester
+                        && Number(item.year) === Number(report.year)
+                      ));
+                      const savedSummerIds = (gradeRequest?.summer_scholar_ids ?? [])
+                        .map(Number)
+                        .filter((id) => passedIds.includes(id));
+                      const isSecondSemester = folder.semester === '2nd';
+                      const selectedSummerIds = isSecondSemester ? (summerSelections[report.id] ?? savedSummerIds) : [];
+                      const canApprove = report.status === 'confirmed';
+                      return (
+                        <div className="space-y-3 rounded-lg border border-[#e0e0e0] p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <p className="text-sm font-semibold text-[#1A1A1A]">Final approval</p>
+                              <p className="text-xs text-[#6c757d]">
+                                {report.status === 'approved'
+                                  ? `Approved${report.approver?.name ? ` by ${report.approver.name}` : ''}`
+                                  : report.status === 'confirmed'
+                                    ? 'Ready for SSFGO approval'
+                                    : 'Waiting for the Cultural Arts Head to acknowledge this report'}
+                              </p>
+                            </div>
+                            {report.status !== 'approved' && (
+                              <Button
+                                size="sm"
+                                className="bg-[#7A1E1E] hover:bg-[#6A1919]"
+                                disabled={!canApprove || approvingReportId === report.id}
+                                onClick={() => void handleApproveRenewalReport(report, selectedSummerIds)}
+                              >
+                                {approvingReportId === report.id ? 'Approving...' : 'Approve renewal'}
+                              </Button>
+                            )}
+                          </div>
+                          {isSecondSemester && (
+                            <fieldset className="space-y-2">
+                              <legend className="text-sm font-medium text-[#1A1A1A]">Summer Scholarship (Summer {folder.year})</legend>
+                              <p className="text-xs text-[#6c757d]">Only scholars who take Summer classes need this. Checked scholars are pre-filled from the Director's selection.</p>
+                              {passedResults.length === 0 ? (
+                                <p className="text-xs text-[#6c757d]">No passed scholars in this report.</p>
+                              ) : passedResults.map((result) => {
+                                const scholarId = Number(result.scholar_id);
+                                return (
+                                  <label key={scholarId} className="flex items-center gap-2 text-sm">
+                                    <input
+                                      type="checkbox"
+                                      checked={selectedSummerIds.includes(scholarId)}
+                                      disabled={!canApprove}
+                                      onChange={() => setSummerSelections((current) => {
+                                        const base = current[report.id] ?? savedSummerIds;
+                                        return {
+                                          ...current,
+                                          [report.id]: base.includes(scholarId)
+                                            ? base.filter((id) => id !== scholarId)
+                                            : [...base, scholarId],
+                                        };
+                                      })}
+                                    />
+                                    {result.name}
+                                  </label>
+                                );
+                              })}
+                            </fieldset>
+                          )}
+                        </div>
+                      );
+                    })()}
                     <ProcessedProgress
                       processed={folderProcessed}
                       total={folder.rows.length}
@@ -1000,27 +1165,32 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
             </div>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
                 {isDirector && (<>
-              <div className="w-full space-y-2 sm:w-40">
-                <label className="text-sm font-medium" htmlFor="grade-request-semester">Semester</label>
-                <Select value={requestSemester} onValueChange={(value) => setTerm({ semester: value, year: requestYear })}>
-                  <SelectTrigger id="grade-request-semester"><SelectValue /></SelectTrigger>
+              <div className="w-full space-y-2 sm:w-44">
+                <label className="text-sm font-medium" htmlFor="grade-request-incoming-semester">Incoming renewal semester</label>
+                <Select value={incomingSemesterKey} onValueChange={(value) => setIncomingTerm(value, incomingTerm?.year ?? requestYear)}>
+                  <SelectTrigger id="grade-request-incoming-semester"><SelectValue placeholder="Select" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="1st">1st</SelectItem>
                     <SelectItem value="2nd">2nd</SelectItem>
-                    <SelectItem value="summer">Summer</SelectItem>
+                    <SelectItem value="summer">Summer (optional)</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="w-full space-y-2 sm:w-32">
-                <label className="text-sm font-medium" htmlFor="grade-request-year">Year</label>
+                <label className="text-sm font-medium" htmlFor="grade-request-incoming-year">Incoming year</label>
                 <Input
-                  id="grade-request-year"
+                  id="grade-request-incoming-year"
                   type="number"
                   min="2000"
                   max="2100"
-                  value={requestYear}
-                  onChange={(event) => setTerm({ semester: requestSemester, year: Number(event.target.value) })}
+                  value={incomingTerm?.year ?? requestYear}
+                  disabled={!incomingTerm}
+                  onChange={(event) => incomingTerm && setIncomingTerm(incomingSemesterKey, Number(event.target.value))}
                 />
+              </div>
+              <div className="w-full space-y-2 sm:w-44">
+                <label className="text-sm font-medium" htmlFor="grade-request-required-term">Required grades term</label>
+                <Input id="grade-request-required-term" value={semesterSentence(requestSemester, requestYear)} disabled readOnly />
               </div>
               </>)}
                 {isDirector && (
@@ -1028,13 +1198,18 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
                 <Button
                   variant="outline"
                   onClick={() => void handleRequestGrades()}
-                  disabled={isRequestingGrades || isLoading || scholarIdsToRequest.length === 0}
+                  disabled={isRequestingGrades || isLoading || scholarIdsToRequest.length === 0 || !incomingTerm}
                 >
                   {isRequestingGrades ? 'Requesting...' : 'Request grades from SSFGO'}
                 </Button>
               </div>
                 )}
             </div>
+              {isDirector && incomingTerm && (
+                <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900">
+                  Note: To renew scholars for <strong>{semesterSentence(incomingTerm.semester, incomingTerm.year)}</strong>, you must request and upload grades from <strong>{semesterSentence(requestSemester, requestYear)}</strong>.
+                </p>
+              )}
               {isDirector && (
             <section className="space-y-2" aria-label="Select scholars to request grades for">
               <h4 className="text-xs font-semibold text-[#1A1A1A]">Scholars to request grades for</h4>
@@ -1048,7 +1223,7 @@ export function ScholarshipRenewalReportsPanel({ role, scholars = [], evaluation
                       ariaLabel="Search scholars"
                     />
                   )}
-                  {visibleScholars.length > 0 && (
+                  {visibleScholars.length > 0 && !isSummerMode && (
                     <Button
                       type="button"
                       variant="outline"

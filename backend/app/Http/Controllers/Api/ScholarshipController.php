@@ -12,6 +12,7 @@ use App\Models\ScholarshipContract;
 use App\Models\Trainee;
 use App\Models\User;
 use App\Services\NotificationService;
+use App\Services\ScholarshipFormSnapshot;
 use App\Services\WorkflowTransitionService;
 use App\Support\Roles;
 use DomainException;
@@ -31,6 +32,7 @@ final class ScholarshipController extends Controller
     public function __construct(
         private NotificationService $notifications,
         private WorkflowTransitionService $workflowTransitions,
+        private ScholarshipFormSnapshot $formSnapshot,
     ) {
     }
 
@@ -494,6 +496,7 @@ final class ScholarshipController extends Controller
         return ScholarshipContract::query()
             ->whereIn('user_id', $rows->pluck('user_id')->unique()->all())
             ->get()
+            ->each(fn (ScholarshipContract $contract) => $this->formSnapshot->present($contract))
             ->keyBy(fn (ScholarshipContract $contract): string => $this->promotionContractKey($contract->user_id, (string) $contract->semester, (int) $contract->year));
     }
 

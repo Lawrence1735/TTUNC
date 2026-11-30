@@ -19,6 +19,24 @@ const POLICIES = [
 ];
 
 const EDITABLE_FIELDS = ['student_number', 'department', 'year_level', 'mobile_phone', 'email'] as const;
+const DEPARTMENT_LABELS: Record<string, string> = {
+  cea: 'College of Engineering and Architecture (CEA)',
+  sba: 'School of Business and Accountancy (SBA)',
+  scis: 'School of Computer and Information Sciences (SCIS)',
+  sted: 'School of Teacher Education (STEd)',
+  ssns: 'School of Social and Natural Sciences (SSNS)',
+  ccje: 'College of Criminal Justice Education (CCJE)',
+  shs: 'Senior High School (SHS)',
+};
+
+// Displays Philippine mobile numbers as 09XX XXX XXXX, whether stored as 9XXXXXXXXX, 09XXXXXXXXX or +639XXXXXXXXX.
+function formatMobilePhone(value: string): string {
+  let digits = value.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('63')) digits = `0${digits.slice(2)}`;
+  if (digits.length === 10 && digits.startsWith('9')) digits = `0${digits}`;
+  if (digits.length !== 11 || !digits.startsWith('09')) return value;
+  return `${digits.slice(0, 4)} ${digits.slice(4, 7)} ${digits.slice(7)}`;
+}
 type EditableField = (typeof EDITABLE_FIELDS)[number];
 
 // Field rows follow the layout of the UNC Non-Academic Scholarship Form (UNC-FM-SG-03).
@@ -116,7 +134,10 @@ export function ScholarshipContractDocument({ contract, role, readOnly = false, 
   const snapshot = contract.form_snapshot;
   const valueOf = (key: string): string => {
     if (EDITABLE_SET.has(key) && key in draft) return draft[key as EditableField] ?? '';
-    return snapshot[key] ?? '';
+    const stored = snapshot[key] ?? '';
+    if (key === 'department') return DEPARTMENT_LABELS[stored.toLowerCase()] ?? stored;
+    if (key === 'mobile_phone') return formatMobilePhone(stored);
+    return stored;
   };
   const hasDraft = Object.keys(draft).length > 0;
 
@@ -164,7 +185,7 @@ export function ScholarshipContractDocument({ contract, role, readOnly = false, 
         onChange={(event) => setDraft((current) => ({ ...current, [key]: event.target.value }))}
       />
     ) : (
-      <span>{snapshot[key] ?? ''}</span>
+      <span>{valueOf(key)}</span>
     );
 
   const studentName = valueOf('name') || contract.user?.name || '';

@@ -20,19 +20,14 @@ final class ScholarshipRenewalAttendance
      * Scholar renewal counts engagements only; rehearsals are engagements of type "rehearsal". Training sessions are
      * trainee-only and are not counted here. Every three excused sessions count as one absence. Future dates are
      * never counted, and unmarked sessions count as absent only once their date has passed.
-     * Sessions before the scholar start date (became_scholar_at, or date_joined when unset) are excluded.
+     * Counting starts at the term start, so a newly promoted scholar is measured on the whole term.
      *
      * @return array{counted: int, attended: int, rate: ?float, absences: list<array{date: string, title: string, type: string}>, breakdown: array<string, array{counted: int, attended: int, rate: ?float}>}
      */
     public static function summarize(int $userId, string $semester, int $year): array
     {
         [$start, $end] = self::termWindow($semester, $year);
-        $trainee = Trainee::query()->where('user_id', $userId)->first(['id', 'user_id', 'became_scholar_at', 'date_joined']);
-        $officialScholarDate = $trainee?->became_scholar_at ?? $trainee?->date_joined;
-
-        $from = $officialScholarDate !== null && Carbon::parse($officialScholarDate)->greaterThan($start)
-            ? Carbon::parse($officialScholarDate)
-            : $start;
+        $from = $start;
 
         $absences = [];
         [$engagementAttended, $engagementAbsent, $engagementExcused] = self::engagementCounts(

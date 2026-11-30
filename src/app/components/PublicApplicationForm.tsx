@@ -1005,6 +1005,9 @@ export function PublicApplicationForm({
       const backendId = response?.id || response?.data?.id;
       setApplicationId(backendId ? String(backendId) : 'Submitted');
       setSubmissionSuccess(true);
+      if (response?.confirmation_email_sent === false) {
+        toast.warning(response?.email_delivery_message || 'Application saved, but the confirmation email could not be sent.');
+      }
     } catch (error: any) {
       console.error('Submission failed:', error);
       const errorMessage = error?.data?.message || error?.message || 'Failed to submit application. Please try again.';

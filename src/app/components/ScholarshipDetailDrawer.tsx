@@ -131,7 +131,9 @@ export function ScholarshipDetailDrawer({
     || (contract.status === 'grades_requested' && contract.has_grades !== false);
   const showScheduleFooter = tab === 'evaluation' && isDirector && !promotion && !isEvaluated;
   const renewalStatus = row.renewalStatus ?? 'not_eligible';
-  const canAdminSignByRenewalStatus = renewalStatus === 'eligible' || renewalStatus === 'conditional';
+  // Trainees being promoted have no GWA or attendance yet, so grade and attendance results do not gate their endorsement or approval.
+  const isTraineePromotion = promotion?.user?.role === 'trainee';
+  const canAdminSignByRenewalStatus = isTraineePromotion || renewalStatus === 'eligible' || renewalStatus === 'conditional';
   const scheduledParts = isScheduled && contract?.evaluation_scheduled_at ? toLocalDateTimeParts(contract.evaluation_scheduled_at) : null;
 
   const formatEvaluationDate = (raw: unknown): string => {

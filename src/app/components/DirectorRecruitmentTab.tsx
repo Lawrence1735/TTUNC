@@ -131,9 +131,15 @@ const DENIAL_REASONS = [
   "Other",
 ];
 
+const getApplicationGroupLabel = (app: any): string => {
+  const slug = String(app?.talent_group ?? app?.talentGroup ?? app?.user?.talent_group ?? '').trim();
+  if (!slug) return 'your selected talent group';
+  return TALENT_GROUP_LABELS[slug] ?? slug.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+};
+
 const buildScheduleEmailTemplate = (app: any, date: string, time: string, venue: string, isReschedule: boolean) => {
   const applicantName = getApplicantName(app);
-  const talentGroup = TALENT_GROUP_LABELS[app?.talent_group ?? app?.talentGroup] ?? (app?.talent_group ?? app?.talentGroup ?? 'your selected talent group');
+  const talentGroup = getApplicationGroupLabel(app);
   const when = date && time
     ? new Date(`${date}T${time}`).toLocaleString('en-PH', {
         month: 'short',
@@ -155,12 +161,12 @@ const buildScheduleEmailTemplate = (app: any, date: string, time: string, venue:
     '',
     'Regards,',
     'TalentTrackUNC Recruitment Team',
-  ].filter(Boolean).join('\n');
+  ].join('\n');
 };
 
 const buildApprovalEmailTemplate = (app: any) => {
   const applicantName = getApplicantName(app);
-  const talentGroup = TALENT_GROUP_LABELS[app?.talent_group ?? app?.talentGroup] ?? (app?.talent_group ?? app?.talentGroup ?? 'your selected talent group');
+  const talentGroup = getApplicationGroupLabel(app);
 
   return [
     `Dear ${applicantName},`,
@@ -180,21 +186,21 @@ const buildApprovalEmailTemplate = (app: any) => {
 
 const buildRejectionEmailTemplate = (app: any, reason: string, feedback: string) => {
   const applicantName = getApplicantName(app);
-  const talentGroup = TALENT_GROUP_LABELS[app?.talent_group ?? app?.talentGroup] ?? (app?.talent_group ?? app?.talentGroup ?? 'your selected talent group');
+  const talentGroup = getApplicationGroupLabel(app);
 
   return [
     `Dear ${applicantName},`,
     '',
     `Thank you for your application to ${talentGroup}.`,
     'After careful review, we regret to inform you that your application was not accepted at this time.',
-    reason ? `Reason: ${reason}` : '',
-    feedback ? `Feedback: ${feedback}` : '',
+    ...(reason ? [`Reason: ${reason}`] : []),
+    ...(feedback ? [`Feedback: ${feedback}`] : []),
     '',
     'We appreciate your interest and encourage you to apply again in the future.',
     '',
     'Regards,',
     'TalentTrackUNC Recruitment Team',
-  ].filter(Boolean).join('\n');
+  ].join('\n');
 };
 
 const normalizeApiError = (error: any) => {
@@ -318,6 +324,7 @@ function CancelBtn({ onClick }: { onClick: () => void }) {
 function ScheduleModal({ app, onClose, onConfirm, isLoading = false, isReschedule = false }: { app: any; onClose: () => void; onConfirm: (data: any) => void; isLoading?: boolean; isReschedule?: boolean }) {
   const existingInterview = app?.interview;
   const todayDateValue = new Date().toLocaleDateString('en-CA');
+  const nowTimeValue = new Date().toTimeString().slice(0, 5);
   const defaultDate = isReschedule && existingInterview?.scheduled_at
     ? new Date(existingInterview.scheduled_at).toISOString().slice(0, 10)
     : "";
@@ -398,7 +405,7 @@ function ScheduleModal({ app, onClose, onConfirm, isLoading = false, isReschedul
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, ...fieldWrap }}>
         <div>
           <label style={labelStyle}>Time <span style={{ color: "#DC2626" }}>*</span></label>
-          <input type="time" value={form.time} onChange={set("time")} style={inputStyle} required aria-required="true" />
+          <input type="time" min={form.date === todayDateValue ? nowTimeValue : undefined} value={form.time} onChange={set("time")} style={inputStyle} required aria-required="true" />
           {isPastSchedule && (
             <p role="alert" style={{ margin: "6px 0 0", fontSize: 12, color: "#DC2626" }}>
               This date and time has already passed. Choose a later time.

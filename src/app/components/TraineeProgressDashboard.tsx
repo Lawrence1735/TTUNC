@@ -12,6 +12,7 @@ import { api } from '../services/api';
 import type { User, TrainingRecord, Evaluation } from '../App';
 import { getChapterRubric, TOTAL_TRAINING_CHAPTERS } from './chapterRubrics';
 import { ScholarshipContractsPanel } from './ScholarshipContractsPanel';
+import { RenewalCriteriaCard } from './RenewalCriteriaCard';
 import {
   calculateTraineeAttendanceStats,
   getDisplayAttendanceStatus,
@@ -400,6 +401,32 @@ export function TraineeProgressDashboard({
       ? String(assignedInstrument).trim() || 'Not assigned yet'
       : 'Not required';
   const membershipType = user.role === 'scholar' ? 'Scholar' : 'Trainee';
+
+  const traineeRenewalEvaluation = (contract: { semester: string; year: number | string }) => {
+    const latestFirst = (items: any[]) => [...items]
+      .sort((a, b) => new Date(b?.evaluation_date ?? b?.date ?? 0).getTime() - new Date(a?.evaluation_date ?? a?.date ?? 0).getTime());
+    const renewalRows = latestFirst(evaluationRows
+      .filter((item) => String(item?.evaluation_type ?? item?.evaluationType ?? '').toLowerCase() === 'scholar_renewal')
+      .filter((item) =>
+        String(item?.semester ?? '') === String(contract.semester)
+        && String(item?.academic_year ?? item?.academicYear ?? '') === String(contract.year)));
+    // Fall back to the trainee's final evaluation when the renewal form was saved under that type.
+    const row = renewalRows[0] ?? latestFirst(evaluationRows
+      .filter((item) => String(item?.evaluation_type ?? item?.evaluationType ?? '').toLowerCase() === 'trainee_final'))[0];
+    if (!row) return null;
+    return {
+      rating: row.rating ?? null,
+      adjectival_rating: row.adjectival_rating ?? row.adjectivalRating ?? null,
+      recommendation: row.recommendation ?? null,
+      evaluation_date: row.evaluation_date ?? row.date ?? null,
+      strengths: row.strengths ?? null,
+      improvements: row.improvements ?? null,
+      notes: row.notes ?? null,
+      section_a: row.section_a ?? null,
+      section_b: row.section_b ?? null,
+      section_c: row.section_c ?? null,
+    };
+  };
   const assignedGroupLabel = getTalentGroupLabel(talentGroup);
 
   const finalEvaluationSchedule = useMemo(() => {
@@ -869,7 +896,16 @@ export function TraineeProgressDashboard({
 
         {activeTab === 'scholarship' && (
           // Trainee signs the evaluated contract before the director, CAH and SSFGO
-          <ScholarshipContractsPanel role="trainee" />
+          <>
+            <ScholarshipContractsPanel
+              role="trainee"
+              getScholarDetails={(contract) => ({
+                record: null,
+                evaluation: traineeRenewalEvaluation(contract),
+              })}
+            />
+            <RenewalCriteriaCard talentGroup={talentGroup} />
+          </>
         )}
 
         <Dialog

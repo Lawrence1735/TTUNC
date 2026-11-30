@@ -30,6 +30,7 @@ export interface ScholarshipContract {
   director_signature_path: string | null;
   director_signed_at: string | null;
   has_grades?: boolean;
+  from_promotion?: boolean;
   is_overdue?: boolean;
   scholarship_percentage: number | null;
   evaluation_notes: string | null;
@@ -120,6 +121,10 @@ export function ScholarshipContractsPanel({
   const [expandedContractId, setExpandedContractId] = useState<number | null>(null);
   const [detailContractId, setDetailContractId] = useState<number | null>(null);
   const detailContract = contracts.find((contract) => contract.id === detailContractId) ?? null;
+  // A promoted trainee's first contract belongs to the Trainee Promotion row; the renewal table starts with the next semester's contract.
+  const renewalContracts = role === 'scholar' ? contracts.filter((contract) => !contract.from_promotion) : contracts;
+  // Scholars and trainees open the scholarship form in the drawer, matching the director's Details panel.
+  const isDrawerRole = role === 'scholar' || role === 'trainee';
 
   const requestSemester = term?.semester ?? '1st';
   const requestYear = term?.year ?? CURRENT_YEAR;
@@ -415,7 +420,8 @@ export function ScholarshipContractsPanel({
       }
     }
 
-    if (role === 'scholar' && status === 'completed') {
+    // A promoted trainee's first contract has no acknowledgement step; the next semester's renewal contract does.
+    if (role === 'scholar' && status === 'completed' && !contract.from_promotion) {
       return (
         <div className="flex flex-wrap items-center gap-2">
           {contract.acknowledged_at ? (
@@ -529,7 +535,7 @@ export function ScholarshipContractsPanel({
         )}
 
         {loading && <p className="text-sm text-slate-500">Loading contracts…</p>}
-        {!loading && contracts.length === 0 && (
+        {!loading && renewalContracts.length === 0 && contracts.length === 0 && (
           <p className="text-sm text-slate-500">No scholarship contracts yet.</p>
         )}
 
@@ -545,7 +551,7 @@ export function ScholarshipContractsPanel({
           </div>
         )}
 
-        {contracts.length > 0 && (
+        {renewalContracts.length > 0 && (
           <div className="overflow-x-auto rounded-lg border border-slate-200">
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50 text-xs text-slate-500">
@@ -561,7 +567,7 @@ export function ScholarshipContractsPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {contracts.map((contract) => {
+                {renewalContracts.map((contract) => {
                   const isExpanded = expandedContractId === contract.id;
                   return (
                     <Fragment key={contract.id}>
@@ -591,11 +597,11 @@ export function ScholarshipContractsPanel({
                             {renderRoleActions(contract)}
                             <Button
                               size="sm"
-                              variant="ghost"
-                              onClick={() => (role === 'scholar'
+                              variant="outline"
+                              onClick={() => (isDrawerRole
                                 ? setDetailContractId(contract.id)
                                 : setExpandedContractId(isExpanded ? null : contract.id))}
-                              aria-expanded={role === 'scholar' ? undefined : isExpanded}
+                              aria-expanded={isDrawerRole ? undefined : isExpanded}
                             >
                               {isExpanded ? 'Hide' : 'Details'}
                             </Button>
@@ -613,10 +619,7 @@ export function ScholarshipContractsPanel({
                             {contract.scholarship_percentage !== null && contract.evaluation_notes && (
                               <p className="text-sm text-slate-600">{contract.evaluation_notes}</p>
                             )}
-                            {(role === 'scholar' || role === 'trainee') && contract.status !== 'grades_requested' && contract.status !== 'not_eligible' && (
-                              <ScholarshipContractDocument contract={contract} role={role} onChanged={() => void loadContracts()} />
-                            )}
-                            {role !== 'scholar' && role !== 'trainee' && contract.status !== 'grades_requested' && contract.status !== 'not_eligible' && (
+                            {!isDrawerRole && contract.status !== 'grades_requested' && contract.status !== 'not_eligible' && (
                               <ScholarshipContractDocument contract={contract} role="director" readOnly onChanged={() => void loadContracts()} />
                             )}
                           </td>
@@ -629,9 +632,10 @@ export function ScholarshipContractsPanel({
             </table>
           </div>
         )}
-        {detailContract && role === 'scholar' && (
+        {detailContract && isDrawerRole && (
           <ScholarContractDetailDrawer
             contract={detailContract}
+            role={role === 'trainee' ? 'trainee' : 'scholar'}
             record={getScholarDetails?.(detailContract).record ?? null}
             evaluation={getScholarDetails?.(detailContract).evaluation ?? null}
             onChanged={() => void loadContracts()}

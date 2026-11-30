@@ -9,11 +9,13 @@ use App\Models\AcademicRecord;
 use App\Models\Evaluation;
 use App\Models\Scholarship;
 use App\Models\ScholarshipContract;
+use App\Models\ScholarshipGradeRequest;
 use App\Models\ScholarshipRenewalReport;
 use App\Models\Trainee;
 use App\Models\User;
 use App\Services\AccountDeactivationService;
 use App\Services\NotificationService;
+use App\Services\RenewalTermMapper;
 use App\Services\ScholarshipRenewalEligibility;
 use App\Support\Roles;
 use Illuminate\Database\QueryException;
@@ -59,7 +61,7 @@ final class ScholarshipRenewalReportController extends Controller
         }
 
         $rules = [
-            'semester' => ['required', 'string', 'max:50'],
+            'semester' => ['required', 'string', 'in:1st,2nd'],
             'year' => ['required', 'integer', 'min:2000', 'max:2100'],
         ];
         // Evaluators have no talent group of their own, so like SSFGO they must name the group in the payload.
@@ -290,6 +292,41 @@ final class ScholarshipRenewalReportController extends Controller
             $plan[] = ['user_id' => $userId, 'evaluation_id' => (int) $evaluation->id];
         }
 
+        // Summer is optional: only the selected passed scholars get a Summer scholarship on this 2nd semester evaluation.
+        // When the body omits the list, fall back to the selection the Director saved on the matching grade request.
+        $summerInput = $request->has('summer_scholar_ids')
+            ? $request->input('summer_scholar_ids', [])
+            : (ScholarshipGradeRequest::query()
+                ->where('talent_group', (string) $report->talent_group)
+                ->where('semester', (string) $report->semester)
+                ->where('year', (int) $report->year)
+                ->first()?->summer_scholar_ids ?? []);
+        $summerScholarIds = collect($summerInput)
+            ->map(fn ($id): int => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+        if ($summerScholarIds !== []) {
+            if ((string) $report->semester !== '2nd') {
+                return response()->json(['message' => 'Summer renewals are evaluated from 2nd semester grades only.'], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
+            $passedUserIds = array_map(fn (array $item): int => (int) $item['user_id'], $plan);
+            $notPassed = array_values(array_diff($summerScholarIds, $passedUserIds));
+            if ($notPassed !== []) {
+                return response()->json([
+                    'message' => 'Cannot approve Summer: these selected scholars did not pass this evaluation.',
+                    'unresolved_scholars' => array_map('strval', $notPassed),
+                ], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
+            foreach ($plan as $item) {
+                if (in_array((int) $item['user_id'], $summerScholarIds, true)) {
+                    $plan[] = ['user_id' => $item['user_id'], 'evaluation_id' => $item['evaluation_id'], 'summer' => true];
+                }
+            }
+        }
+
         $failedUserIds = [];
         $unresolvedFailedScholars = [];
         foreach ($failedRows as $row) {
@@ -337,18 +374,34 @@ final class ScholarshipRenewalReportController extends Controller
             }
 
             foreach ($plan as $item) {
-                $scholarship = Scholarship::query()->where('evaluation_id', $item['evaluation_id'])->first()
-                    ?? Scholarship::query()
+                $isSummer = ! empty($item['summer']);
+                // The approved scholarship covers the incoming term; grades and attendance stay on the evaluation term.
+                $incoming = $isSummer
+                    ? ['semester' => 'Summer', 'year' => (int) $report->year]
+                    : RenewalTermMapper::incomingFor($report->semester, (int) $report->year);
+
+                $scholarship = Scholarship::query()
+                    ->where('evaluation_id', $item['evaluation_id'])
+                    ->when(
+                        $isSummer,
+                        fn ($query) => $query->where('semester', 'Summer'),
+                        fn ($query) => $query->where('semester', '!=', 'Summer'),
+                    )
+                    ->first();
+                if ($scholarship === null && ! $isSummer) {
+                    $scholarship = Scholarship::query()
                         ->where('user_id', $item['user_id'])
                         ->where('status', 'pending')
+                        ->where('semester', '!=', 'Summer')
                         ->latest('created_at')
-                        ->first()
-                    ?? new Scholarship(['user_id' => $item['user_id']]);
+                        ->first();
+                }
+                $scholarship ??= new Scholarship(['user_id' => $item['user_id']]);
 
                 $scholarship->fill([
                     'evaluation_id' => $item['evaluation_id'],
-                    'semester' => $report->semester,
-                    'year' => $report->year,
+                    'semester' => $incoming['semester'],
+                    'year' => $incoming['year'],
                     'status' => 'approved',
                     'review_notes' => null,
                     'reviewed_at' => Carbon::now(),

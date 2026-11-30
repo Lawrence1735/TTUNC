@@ -17,12 +17,14 @@ class ScholarshipGradeRequest extends Model
         'requested_at',
         'fulfilled_by',
         'fulfilled_at',
+        'summer_scholar_ids',
     ];
 
     protected $casts = [
         'year' => 'integer',
         'requested_at' => 'datetime',
         'fulfilled_at' => 'datetime',
+        'summer_scholar_ids' => 'array',
     ];
 
     public function scholars(): BelongsToMany

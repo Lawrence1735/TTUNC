@@ -440,12 +440,14 @@ final class RecruitmentController extends Controller
         $application->refresh();
 
         $subject = $data['email_subject'] ?? 'Interview Schedule - ' . config('app.name', 'TalentTrackUNC');
-        $body = $data['email_body'] ?? $this->buildScheduleLetter(
-            $application,
-            (string) $data['scheduled_at'],
-            $data['venue'] ?? null,
-            $data['notes'] ?? null
-        );
+        $body = isset($data['email_body'])
+            ? $this->withScheduleDetails($data['email_body'], (string) $data['scheduled_at'], $interview->venue, $interview->notes)
+            : $this->buildScheduleLetter(
+                $application,
+                (string) $data['scheduled_at'],
+                $data['venue'] ?? null,
+                $data['notes'] ?? null
+            );
 
         $emailSent = $this->sendApplicationEmail($application, 'interview_schedule', $subject, $body);
 
@@ -546,13 +548,15 @@ final class RecruitmentController extends Controller
         $application->refresh();
 
         $subject = $data['email_subject'] ?? 'Interview Rescheduled - ' . config('app.name', 'TalentTrackUNC');
-        $body = $data['email_body'] ?? $this->buildScheduleLetter(
-            $application,
-            (string) $data['scheduled_at'],
-            $data['venue'] ?? $interview->venue,
-            $data['notes'] ?? $interview->notes,
-            true,
-        );
+        $body = isset($data['email_body'])
+            ? $this->withScheduleDetails($data['email_body'], (string) $data['scheduled_at'], $interview->venue, $interview->notes)
+            : $this->buildScheduleLetter(
+                $application,
+                (string) $data['scheduled_at'],
+                $data['venue'] ?? $interview->venue,
+                $data['notes'] ?? $interview->notes,
+                true,
+            );
         $emailSent = $this->sendApplicationEmail($application, 'interview_reschedule', $subject, $body);
 
         $scheduleLabel = date('M d, Y h:i A', strtotime((string) $data['scheduled_at']));
@@ -1026,6 +1030,28 @@ final class RecruitmentController extends Controller
             || $this->isApplicationDirector($request, $application);
     }
 
+    private function withScheduleDetails(string $body, string $scheduledAt, ?string $venue, ?string $notes): string
+    {
+        if (Str::contains($body, date('M j, Y', strtotime($scheduledAt)))) {
+            return $body;
+        }
+
+        $details = ['Interview schedule: ' . date('M d, Y h:i A', strtotime($scheduledAt))];
+        if ($venue) {
+            $details[] = 'Venue: ' . $venue;
+        }
+        if ($notes) {
+            $details[] = 'Notes: ' . $notes;
+        }
+
+        return rtrim($body) . PHP_EOL . PHP_EOL . implode(PHP_EOL, $details);
+    }
+
+    private function talentGroupLabel(string $slug): string
+    {
+        return Str::title(str_replace('-', ' ', $slug));
+    }
+
     private function buildScheduleLetter(
         Application $application,
         string $scheduledAt,
@@ -1039,7 +1065,7 @@ final class RecruitmentController extends Controller
         $lines = [
             'Dear ' . $application->applicant_name . ',',
             '',
-            'Thank you for your application to ' . strtoupper((string) $application->talent_group) . '.',
+            'Thank you for your application to ' . $this->talentGroupLabel((string) $application->talent_group) . '.',
             'Your interview has been ' . ($isReschedule ? 'rescheduled' : 'scheduled') . ' for: ' . $dateTime,
         ];
 
@@ -1115,6 +1141,7 @@ final class RecruitmentController extends Controller
         ?string $recipientEmail = null,
     ): bool {
         try {
+            $body = rtrim($body) . PHP_EOL . PHP_EOL . 'This is an automated message from ' . config('app.name', 'TalentTrackUNC') . '. Please do not reply to this email.';
             Mail::raw($body, function ($message) use ($application, $recipientEmail, $subject): void {
                 $message->to($recipientEmail ?? $application->applicant_email)->subject($subject);
             });
@@ -1158,7 +1185,7 @@ final class RecruitmentController extends Controller
             'Dear ' . $application->applicant_name . ',',
             '',
             'Congratulations. Your application has been approved.',
-            'You have been accepted as a trainee under ' . strtoupper((string) $application->talent_group) . '.',
+            'You have been accepted as a trainee under ' . $this->talentGroupLabel((string) $application->talent_group) . '.',
             '',
             '{{credentials_block}}',
             'Set up your password using this secure link: {{setup_link}}',
@@ -1179,7 +1206,7 @@ final class RecruitmentController extends Controller
         $lines = [
             'Dear ' . $application->applicant_name . ',',
             '',
-            'Thank you for your application to ' . strtoupper((string) $application->talent_group) . '.',
+            'Thank you for your application to ' . $this->talentGroupLabel((string) $application->talent_group) . '.',
             'After review, we regret to inform you that your application was not accepted at this time.',
             'Reason: ' . $reason,
         ];
